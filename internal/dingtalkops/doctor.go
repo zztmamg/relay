@@ -78,18 +78,20 @@ func basicDoctor(ctx context.Context, c localconfig.DingTalk, run Runner) Report
 	} else {
 		add("application", "passed", "应用配置字段完整")
 	}
-	profileCorp, _, hasProfile := strings.Cut(c.DWSProfile, ":")
+	profileCorp, profileUser, hasProfile := strings.Cut(c.DWSProfile, ":")
 	expectedCorp := c.CorpID
 	if expectedCorp == "" {
 		expectedCorp = profileCorp
 	}
-	if !hasProfile || profileCorp == "" || (c.CorpID != "" && profileCorp != c.CorpID) {
+	if !hasProfile || profileCorp == "" || profileUser == "" || (c.CorpID != "" && profileCorp != c.CorpID) {
 		add("authorization", "failed", "请完成当前企业下的 DWS 账号授权")
 	} else {
 		// Refresh only the explicitly configured identity; never select a default account.
 		statusData, statusErr := run(ctx, "auth", "status", "--profile", c.DWSProfile, "--format", "json")
 		var status map[string]any
-		statusOK := statusErr == nil && json.Unmarshal(statusData, &status) == nil && status["authenticated"] == true
+		statusOK := statusErr == nil && json.Unmarshal(statusData, &status) == nil && status["authenticated"] == true &&
+			(status["corp_id"] == nil || status["corp_id"] == expectedCorp) &&
+			(status["user_id"] == nil || status["user_id"] == profileUser)
 		data, err = run(ctx, "profile", "list", "--format", "json")
 		var profiles struct {
 			Success  bool `json:"success"`

@@ -248,7 +248,7 @@ export class Wss {
       if (!prior) {
         // Go already refuses this; the runtime repeats it so a chat bound to the
         // control host can never run for anyone but its owner.
-        if ((this.options.chat || this.options.assistant) && (this.options.nodeId ?? 'local') === 'local' && this.actor.role !== 'owner') throw new RelayError(403, 'control_host_owner_only', this.options.assistant ? '个人助手需要一台你自己的节点才能工作。请在“设置 → 项目默认设置”里选择你的节点。' : '控制主机只对所有者开放。请新建会话并选择你自己的节点，或已向项目共享的节点；此会话的历史仍可读取。')
+        if ((this.options.chat || this.options.assistant) && (this.options.nodeId ?? 'local') === 'local' && this.actor.role !== 'owner') throw new RelayError(403, 'control_host_owner_only', this.options.assistant ? '个人助手需要一台你自己的节点才能工作。请在“设置 → 账号与成员”中选择已接入的自有节点。' : '控制主机只对所有者开放。请新建会话并选择你自己的节点，或已向项目共享的节点；此会话的历史仍可读取。')
         const project=this.projects().find(p=>p.config.id===this.options.defaultProjectId)
         const share=this.options.defaultProjectId&&this.options.nodeShare?.(this.options.defaultProjectId,this.options.nodeId??'local')||project?.admission.current(this.options.nodeId??'local')
         if (share && share.ownerId !== this.actor.id && this.options.defaultProjectId &&

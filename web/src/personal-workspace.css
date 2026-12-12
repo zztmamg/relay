@@ -143,4 +143,9 @@
 .product-inbox-line { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 /* Project assistant: one conversation shared by the project's members. */
 .conversation-shared-note { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
-@media (max-width: 520px) { .conversation-shared-note { display: none; } }
+@media (max-width: 520px) {
+  .conversation-identity:has(.conversation-shared-note) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 6px; }
+  .conversation-identity:has(.conversation-shared-note) .conversation-avatar { grid-row: span 2; }
+  .conversation-shared-note { font-size: 11px; line-height: 16px; }
+}
+.personal-workspace .chat-node-hint { height: 40px; line-height: 20px; overflow: auto; }

@@ -1,39 +1,45 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { Element, Root } from "hast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { BookOpen, History, Search, Settings2, Undo2, X } from "lucide-react";
 import { Button } from "./ui/Button";
 import { request } from "./api";
 import { HostSelector, SettingsDialog, useHostNames } from "./Connections";
+import { remarkWikiLinks, WikiLink, wikiURL } from "./WikiLinks";
 import "./wiki.css";
 
 type Status = { enabled: boolean; nodeId?: string; directory?: string; canManage: boolean };
 type Page = { path: string; size: number; modified: string };
 type Hit = { path: string; line: number; snippet: string; matches: number };
 type Change = { commit: string; author: string; at: string; subject: string; files?: string[] };
-type View = { kind: "page"; path: string } | { kind: "history"; path?: string } | { kind: "change"; change: Change };
+type View = { kind: "page"; path: string; line?: number } | { kind: "history"; path?: string } | { kind: "change"; change: Change };
 
 const text = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-// Obsidian links ([[Page]] and [[Page|label]]) become ordinary links so they
-// can be followed here. Front matter is metadata, not part of the page.
+// Leave the original line numbers intact for search results.
 function prepare(body: string) {
-  return body
-    .replace(/^---\n[\s\S]*?\n---\n/, "")
-    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) => `[${label || target}](${encodeURI(target.trim())}.md)`);
+  return body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, m => m.replace(/[^\n]/g, ""));
 }
 
-// Where a link inside one page points, as a path from the Wiki's top.
-function resolve(from: string, href: string) {
-  if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href)) return null;
-  const parts = href.startsWith("/") ? [] : from.split("/").slice(0, -1);
-  for (const part of decodeURI(href.split("#")[0]).split("/")) {
-    if (part === "..") parts.pop();
-    else if (part && part !== ".") parts.push(part);
+function markSearchHit(line: number) {
+  function mark(node: Root | Element): boolean {
+    for (const child of node.children) {
+      if (child.type !== "element" || !child.position || child.position.start.line > line || child.position.end.line < line) continue;
+      if (mark(child)) return true;
+      if (/^(p|li|tr|pre|h[1-6])$/.test(child.tagName)) {
+        child.properties["data-wiki-hit"] = true;
+        return true;
+      }
+    }
+    return false;
   }
-  const path = parts.join("/");
-  return path.endsWith(".md") ? path : `${path}.md`;
+  return () => (tree: Root) => { mark(tree); };
+}
+
+function currentPage(): View {
+  return { kind: "page", path: new URLSearchParams(location.search).get("wikiPage") || "index.md" };
 }
 
 function ConfigDialog({ base, status, defaultNode, onClose, onSaved }: { base: string; status: Status; defaultNode: string; onClose: () => void; onSaved: (s: Status) => void }) {
@@ -54,7 +60,7 @@ function ConfigDialog({ base, status, defaultNode, onClose, onSaved }: { base: s
   return (
     <SettingsDialog title="Wiki 设置" onClose={onClose} busy={busy}>
       <form className="modal-form wiki-config" onSubmit={(e: FormEvent) => { e.preventDefault(); void save(true); }}>
-        <p>Wiki 是节点上的一个 Markdown 目录，用 git 记录每次修改。你可以用 Obsidian 或任何编辑器直接打开它；任务助手在获批的任务里维护它。</p>
+        <p>请使用独立的 Wiki 专用目录。启用、查看页面列表或修改记录时，Relay 会用 Git 记录目录和子目录中未暂存的 .md 页面变更。隐藏文件、符号链接和其他文件不自动提交。请勿放入密钥或私人资料。</p>
         <label>所在节点<HostSelector value={nodeId} onChange={setNodeId} /></label>
         <label>目录（节点上的绝对路径；不存在时会创建）
           <input value={directory} onChange={e => setDirectory(e.target.value)} placeholder="/srv/wiki/项目名" spellCheck={false} />
@@ -74,8 +80,10 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
   const base = `/api/projects/${encodeURIComponent(project.id)}/wiki`;
   const hosts = useHostNames();
   const [status, setStatus] = useState<Status | null>(null);
-  const [pages, setPages] = useState<Page[]>([]);
-  const [view, setView] = useState<View>({ kind: "page", path: "index.md" });
+  const [pages, setPages] = useState<Page[]>();
+  const paths = useMemo(() => pages && new Set(pages.map(page => page.path)), [pages]);
+  const [view, setView] = useState<View>(currentPage);
+  const reader = useRef<HTMLElement>(null);
   const [body, setBody] = useState("");
   const [changes, setChanges] = useState<Change[]>([]);
   const [query, setQuery] = useState("");
@@ -87,10 +95,39 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
   const [undo, setUndo] = useState<Change | null>(null);
   const [undoing, setUndoing] = useState(false);
 
+  function openPage(path: string, line?: number) {
+    if (view.kind !== "page" || view.path !== path) history.pushState(null, "", wikiURL(project.id, path));
+    setView({ kind: "page", path, line });
+  }
+  useEffect(() => {
+    const back = () => setView(currentPage());
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  useEffect(() => {
+    const pane = reader.current;
+    if (!pane || loading) return;
+    const hit = pane.querySelector("[data-wiki-hit]");
+    pane.scrollTop = hit ? pane.scrollTop + hit.getBoundingClientRect().top - pane.getBoundingClientRect().top - 16 : 0;
+  }, [loading, view, body]);
+
   const loadPages = useCallback(async () => {
     const result = await request<{ pages?: Page[] }>(`${base}/pages`);
     setPages(result.pages || []);
   }, [base]);
+
+  function saved(next: Status) {
+    setConfig(false);
+    setStatus(next);
+    setPages(undefined);
+    setHits(null);
+    setQuery("");
+    setBody("");
+    setChanges([]);
+    setError("");
+    setView(currentPage());
+    if (next.enabled) void loadPages().catch(e => setError(text(e, "读取 Wiki 失败")));
+  }
 
   useEffect(() => {
     let live = true;
@@ -105,10 +142,17 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
 
   // Load whatever the reading pane shows.
   useEffect(() => {
-    if (!status?.enabled) return;
+    if (!status?.enabled || !paths) return;
+    if (view.kind === "page" && !paths.has(view.path)) {
+      setBody("");
+      setError("当前 Wiki 未收录该页面。请从页面列表或搜索结果重新打开。");
+      setLoading(false);
+      return;
+    }
     let live = true;
     setLoading(true);
     setError("");
+    setBody("");
     const load = view.kind === "page"
       ? request<{ body?: string; truncated?: boolean }>(`${base}/page?path=${encodeURIComponent(view.path)}`).then(r => { if (live) { setBody(r.body || ""); setNote(r.truncated ? "这一页很长，只显示了开头部分。" : ""); } })
       : view.kind === "history"
@@ -116,7 +160,7 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
         : request<{ body?: string; truncated?: boolean }>(`${base}/change?commit=${view.change.commit}`).then(r => { if (live) { setBody(r.body || ""); setNote(r.truncated ? "这次修改很大，只显示了开头部分。" : ""); } });
     load.catch(e => { if (live) { setBody(""); setChanges([]); setError(text(e, "读取失败")); } }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [base, status?.enabled, view]);
+  }, [base, status?.enabled, view, paths]);
 
   async function search(e: FormEvent) {
     e.preventDefault();
@@ -150,7 +194,7 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
   // Pages grouped by their top-level folder, index first.
   const groups = useMemo(() => {
     const out = new Map<string, Page[]>();
-    for (const page of pages) {
+    for (const page of pages || []) {
       const folder = page.path.includes("/") ? page.path.slice(0, page.path.indexOf("/")) : "";
       out.set(folder, [...(out.get(folder) || []), page]);
     }
@@ -166,12 +210,12 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
         <div className="wiki-empty">
           <BookOpen size={26} />
           <strong>这个项目还没有启用 Wiki</strong>
-          <p>Wiki 记录项目里长期有效的事实和决定：为什么这样做、环境怎么搭、有哪些约定和坑。任务助手在工作前会先查它，完成后把新的结论写回去。</p>
+          <p>在这里记录项目决定、环境说明和常见问题。项目助手和任务助手可以查询资料，任务助手可按获批方案维护页面。</p>
           {status.canManage
             ? <Button type="button" variant="primary" onClick={() => setConfig(true)}>启用 Wiki</Button>
             : <p>需要项目所有者或管理员来启用。</p>}
         </div>
-        {config && <ConfigDialog base={base} status={status} defaultNode={project.node_id || "local"} onClose={() => setConfig(false)} onSaved={s => { setStatus(s); setConfig(false); if (s.enabled) void loadPages(); }} />}
+        {config && <ConfigDialog base={base} status={status} defaultNode={project.node_id || "local"} onClose={() => setConfig(false)} onSaved={saved} />}
       </section>
     );
 
@@ -202,8 +246,8 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
               {hits.length === 0 && <li className="wiki-none">没有找到包含这些词的页面。</li>}
               {hits.map(hit => (
                 <li key={hit.path}>
-                  <Button type="button" className="wiki-item" data-selected={current === hit.path} onClick={() => setView({ kind: "page", path: hit.path })}>
-                    <span>{hit.path}</span>
+                  <Button type="button" className="wiki-item" data-selected={current === hit.path} onClick={() => openPage(hit.path, hit.line)}>
+                    <span>{hit.path}{hit.line > 0 && ` · 第 ${hit.line} 行`}</span>
                     <small>{hit.snippet}</small>
                   </Button>
                 </li>
@@ -216,7 +260,7 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
                 <ul className="wiki-list">
                   {list.map(page => (
                     <li key={page.path}>
-                      <Button type="button" className="wiki-item" data-selected={current === page.path} onClick={() => setView({ kind: "page", path: page.path })}>
+                      <Button type="button" className="wiki-item" data-selected={current === page.path} onClick={() => openPage(page.path)}>
                         <span>{folder ? page.path.slice(folder.length + 1) : page.path}</span>
                       </Button>
                     </li>
@@ -226,7 +270,7 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
             ))
           )}
         </nav>
-        <article className="wiki-reader" aria-busy={loading}>
+        <article ref={reader} className="wiki-reader" aria-busy={loading}>
           {view.kind === "page" && (
             <>
               <header className="wiki-reader-head">
@@ -234,13 +278,8 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
                 <Button type="button" variant="secondary" onClick={() => setView({ kind: "history", path: view.path })}><History size={14} />这一页的修改记录</Button>
               </header>
               <div className="wiki-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-                  a: ({ children, href = "" }) => {
-                    const target = resolve(view.path, href);
-                    return target
-                      ? <a href={`#${target}`} onClick={e => { e.preventDefault(); setView({ kind: "page", path: target }); }}>{children}</a>
-                      : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
-                  },
+                <ReactMarkdown remarkPlugins={[remarkGfm, remarkWikiLinks]} rehypePlugins={view.line ? [markSearchHit(view.line)] : []} components={{
+                  a: ({ children, href }) => <WikiLink projectId={project.id} pages={paths} from={view.path} href={href} onOpen={openPage}>{children}</WikiLink>,
                   img: ({ alt }) => <span className="wiki-image">[图片：{alt || "未命名"}]</span>,
                 }}>{prepare(body)}</ReactMarkdown>
               </div>
@@ -283,7 +322,7 @@ export function WikiPanel({ project }: { project: { id: string; name: string; no
           )}
         </article>
       </div>
-      {config && <ConfigDialog base={base} status={status} defaultNode={project.node_id || "local"} onClose={() => setConfig(false)} onSaved={s => { setStatus(s); setConfig(false); if (s.enabled) void loadPages(); }} />}
+      {config && <ConfigDialog base={base} status={status} defaultNode={project.node_id || "local"} onClose={() => setConfig(false)} onSaved={saved} />}
       {undo && (
         <SettingsDialog title="撤销这次修改" onClose={() => setUndo(null)} busy={undoing}>
           <div className="settings-dialog-body">

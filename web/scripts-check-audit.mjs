@@ -54,12 +54,17 @@ try {
  const row=page.locator('.node-row').filter({has:page.getByRole('textbox',{name:'work-node 的名称'})});
  await row.locator('summary').click();
  const field=row.getByRole('textbox',{name:'work-node 的名称'});
- assert.ok((await field.getAttribute('aria-description')).includes('SSH'));
- await field.fill('研发服务器');await field.press('Enter');
- await page.getByText('work-node：远程名称同时用于 SSH 别名：以字母或数字开头，仅支持字母、数字、下划线、点和连字符，最多 80 个字符。',{exact:true}).waitFor();
- assert.equal(nameWrites,0,'invalid remote name is rejected before the request');
- await page.keyboard.press('Escape');
- await field.focus();await field.press('Escape');
+ const hint=await field.getAttribute('aria-description');
+ assert.match(hint,/SSH 别名.*不能含点号.*最多 63 个字符/);
+ assert.equal(await field.getAttribute('maxlength'),'63');
+ for(const invalid of ['研发服务器','alias.invalid','-leading']){
+  await field.fill(invalid);await field.press('Enter');
+  await page.getByText('work-node：'+hint,{exact:true}).waitFor();
+  assert.equal(await field.getAttribute('aria-invalid'),'true');
+  assert.equal(nameWrites,0,'invalid remote name is rejected before the request');
+  await page.keyboard.press('Escape');
+  await field.focus();await field.press('Escape');
+ }
  for(const width of [1280,390]){
   await page.setViewportSize({width,height:900});
   await row.getByRole('button',{name:'编辑连接'}).click();
@@ -93,6 +98,11 @@ try {
  await page.getByText('预览失败也能保存',{exact:true}).waitFor();
  assert.equal(messages.length,1,'message saved despite preview failure');assert.equal(previewCalls,previews,'send did not add another preview request');
  await capture('preview-failure-send');
+ await page.goto(`http://127.0.0.1:${server.address().port}/?view=nodes&workspace=space`);
+ const alias='a_1-'+'x'.repeat(59);
+ await field.fill(alias);await field.press('Enter');
+ await page.getByRole('textbox',{name:alias+' 的名称'}).waitFor();
+ assert.equal(nameWrites,1,'63-character alias is saved once');
  assert.deepEqual(errors,[]);
  await writeFile(new URL('screenshots/checks.json',evidence),JSON.stringify({errors,previewCalls,nodeWrites,nameWrites,messages:messages.length},null,2));
  console.log(JSON.stringify({errors,previewCalls,nodeWrites,nameWrites,messages:messages.length}));

@@ -3,57 +3,28 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"relay/internal/engine"
 	"relay/internal/localconfig"
-	"relay/internal/model"
-	"relay/internal/store"
-	"relay/internal/superagent"
 )
 
 // Actual Web approval -> DSH Worker -> private platform socket -> MCP SDK.
 // Only model decisions and the external resource are deterministic fixtures.
 func TestSuperagentProjectMCPIntegration(t *testing.T) {
-	if os.Getenv("RELAY_DSH_INTEGRATION") != "1" {
-		t.Skip("requires installed and built DSH runtime")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	dir, err := os.MkdirTemp("/tmp", "relay-mcp-chain-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	writeJSON := func(path string, value any) {
-		t.Helper()
-		body, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, body, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeJSON(filepath.Join(dir, "connections.json"), map[string]any{"providers": map[string]any{}})
-	connections, err := localconfig.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newRuntimeFixture(t)
+	ctx, dir, connections, owner, st := f.ctx, f.dir, f.connections, f.owner, f.store
+	api, poll := f.api, f.poll
 	var calls atomic.Int32
 	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "project-resource", Version: "1"}, nil)
 	mcp.AddTool(mcpServer, &mcp.Tool{Name: "lookup", Description: "Read the project fact"}, func(_ context.Context, _ *mcp.CallToolRequest, input struct {
@@ -73,116 +44,22 @@ func TestSuperagentProjectMCPIntegration(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	defer endpoint.Close()
-	owner := model.Actor{ID: "owner", Role: model.RoleOwner}
-	settings := model.DefaultSettings()
-	settings.LocalProjectRoot = filepath.Join(dir, "projects")
-	st := store.NewMemory(&model.Data{Settings: settings})
-	bridge := superagent.New(filepath.Join(dir, "runtime.sock"))
-	e, err := engine.New(ctx, engine.Config{Store: st, Connections: connections, Superagent: bridge, SuperagentOwner: owner.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.Close()
-	s := New(e, Config{Connections: connections, Superagent: bridge, OwnerToken: "fixture-owner", MemberToken: "fixture-member"})
-	closePlatform, err := s.ServeSuperagentPlatform(filepath.Join(dir, "platform.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closePlatform()
-	wd, _ := os.Getwd()
-	runtimeDir := filepath.Clean(filepath.Join(wd, "../../runtime"))
-	fixture := filepath.Join(runtimeDir, "lib", fmt.Sprintf("mcp-fixture-%d.js", os.Getpid()))
-	defer os.Remove(fixture)
-	build := exec.CommandContext(ctx, filepath.Join(runtimeDir, "node_modules/.bin/esbuild"), filepath.Join(runtimeDir, "test/fixture-provider.ts"), "--bundle", "--packages=external", "--platform=node", "--format=esm", "--outfile="+fixture)
-	build.Dir = runtimeDir
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("fixture build: %s %v", output, err)
-	}
-	patch := filepath.Join(dir, "fixture.patch.yml")
-	requestTrace := filepath.Join(dir, "requests.jsonl")
-	writeJSON(patch, []any{map[string]any{"insert": []any{map[string]any{"id": "mcp-fixture", "name": fixture, "config": map[string]any{"requestTrace": requestTrace}}}}})
-	config := filepath.Join(dir, "runtime.json")
-	writeJSON(config, map[string]any{"stateDir": filepath.Join(dir, "state"), "dshHome": filepath.Join(dir, "dsh"), "cwd": dir,
-		"nodes": []any{}, "socketPath": filepath.Join(dir, "runtime.sock"), "platformSocket": filepath.Join(dir, "platform.sock"),
-		"provider": "relay-test", "model": "router-test", "patches": []string{patch}})
-	log, err := os.Create(filepath.Join(dir, "runtime.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer log.Close()
-	command := exec.CommandContext(ctx, "node", filepath.Join(runtimeDir, "start.mjs"), config)
-	command.Dir, command.Stdout, command.Stderr = runtimeDir, log, log
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := command.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- command.Wait() }()
-	running := true
-	defer func() {
-		if running {
-			_ = command.Process.Signal(syscall.SIGTERM)
-			select {
-			case <-done:
-			case <-time.After(20 * time.Second):
-				_ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-				<-done
-			}
-		}
-		if t.Failed() {
-			body, _ := os.ReadFile(filepath.Join(dir, "runtime.log"))
-			if len(body) > 10000 {
-				body = body[len(body)-10000:]
-			}
-			t.Log(string(body))
-		}
-	}()
-	poll := func(label string, read func() bool) {
-		t.Helper()
-		for ctx.Err() == nil {
-			select {
-			case err := <-done:
-				running = false
-				t.Fatalf("runtime exited waiting for %s: %v", label, err)
-			default:
-			}
-			if read() {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatal("timed out: " + label)
-	}
-	poll("runtime ready", func() bool {
-		raw, err := bridge.Request(ctx, owner, "GET", "/v1/health", nil)
-		return err == nil && strings.Contains(string(raw), `"ready":true`)
-	})
-	api := func(method, path, token string, value any, status int) *httptest.ResponseRecorder {
-		t.Helper()
-		body, _ := json.Marshal(value)
-		req := httptest.NewRequest(method, path, bytes.NewReader(body)).WithContext(ctx)
-		req.Header.Set("Authorization", "Bearer "+token)
-		response := httptest.NewRecorder()
-		s.ServeHTTP(response, req)
-		if response.Code != status {
-			t.Fatalf("%s %s: HTTP %d %s", method, path, response.Code, response.Body.String())
-		}
-		return response
-	}
+	t.Cleanup(endpoint.Close)
 	projectIDs := []string{}
 	for _, name := range []string{"Alpha research", "Beta research"} {
-		input := model.Command{Type: "project.initialize", Payload: map[string]any{"request_id": strings.Fields(name)[0], "workspace_only": true, "name": name, "node_id": "local"}}
-		first := api("POST", "/api/commands", "fixture-owner", input, 200)
-		retry := api("POST", "/api/commands", "fixture-owner", input, 200)
+		id := strings.ToLower(strings.Fields(name)[0])
+		input := map[string]any{"id": id, "name": name, "nodeId": "local", "directory": filepath.Join(dir, "projects", id)}
+		first := api("POST", "/api/projects", "fixture-owner", input, 200)
+		retry := api("POST", "/api/projects", "fixture-owner", input, 200)
 		if first.Body.String() != retry.Body.String() {
 			t.Fatal("project initialization retry changed identity")
 		}
 		var created struct{ ID string }
-		if err := json.Unmarshal(first.Body.Bytes(), &created); err != nil || created.ID == "" {
+		if err := json.Unmarshal(first.Body.Bytes(), &created); err != nil || created.ID != id {
 			t.Fatal("project registration receipt", first.Body.String(), err)
 		}
 		projectIDs = append(projectIDs, created.ID)
+		api("PUT", "/api/projects/"+id+"/members", "fixture-owner", map[string]any{"expectedVersion": 1, "members": []string{"member"}}, 200)
 		if err := connections.SaveMCP(owner, localconfig.MCPServer{ID: "docs", ProjectID: created.ID, Name: name, URL: endpoint.URL, Transport: "streamable_http", Enabled: true, Roles: []string{"worker"}, SecretHeaders: map[string]string{"Authorization": "Bearer trusted-root-secret"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -194,11 +71,12 @@ func TestSuperagentProjectMCPIntegration(t *testing.T) {
 		api("POST", prefix+"/drafts", "fixture-member", draft, 200)
 		api("POST", prefix+"/drafts/same-draft/start", "fixture-member", map[string]int{"version": 1}, 409)
 		response := api("GET", prefix+"/tasks", "fixture-member", nil, 200)
-		if strings.TrimSpace(response.Body.String()) != `{"tasks":[]}` {
+		var page struct{ Tasks []json.RawMessage }
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || page.Tasks == nil || len(page.Tasks) != 0 {
 			t.Fatal("saving a draft created execution", response.Body.String())
 		}
 	}
-	if trace, err := os.ReadFile(requestTrace); err != nil && !os.IsNotExist(err) || len(trace) != 0 {
+	if trace, err := os.ReadFile(f.requestTrace); err != nil && !os.IsNotExist(err) || len(trace) != 0 {
 		t.Fatal("project creation, binding or draft saving invoked a model", err)
 	}
 	tickets := map[string]string{}

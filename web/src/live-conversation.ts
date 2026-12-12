@@ -9,6 +9,14 @@ export type GroupTask = { id: string; title: string; status: string; summary?: s
 export type Discussion = { messages: Message[]; next: number; replies: ChannelReply[]; repliesStatus: string; taskUpdates?: GroupTask[] };
 type DiscussionPage = Partial<Discussion> & { messages: Message[]; next: number; hasMore: boolean; updates?: Message[] };
 
+export function latestTurn(events: Session["events"]) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "session/end-seed") return;
+    if (event.type === "turn/start" || event.type === "turn/end") return event;
+  }
+}
+
 export async function loadDiscussion(base: string, signal: AbortSignal, previous?: Discussion): Promise<Discussion> {
   const messages = new Map((previous?.messages || []).map(message => [message.id, message]));
   // Processed receipts are immutable. Failed inputs may still be retried from
@@ -23,14 +31,28 @@ export async function loadDiscussion(base: string, signal: AbortSignal, previous
     refreshOffset += 100;
     const page = await request<DiscussionPage>(`${base}/messages?${query}`, { signal });
     for (const message of [...page.messages, ...(page.updates || [])]) messages.set(message.id, message);
-    if (first) { replies = page.replies || []; repliesStatus = page.repliesStatus || ""; taskUpdates = page.taskUpdates || []; }
+    if (first) {
+      repliesStatus = page.repliesStatus || "";
+      // A transient runtime read failure does not revoke a previously read
+      // conversation. The HTTP resource clears its data on 401/403/404.
+      if (repliesStatus !== "unavailable") replies = page.replies || [];
+      taskUpdates = page.taskUpdates || [];
+    }
     if (page.hasMore && page.next <= next) throw new Error("讨论分页游标未前进，请重试。");
     next = page.next;
     more = page.hasMore;
     first = false;
   }
   signal.throwIfAborted();
-  return { messages: [...messages.values()].sort((a, b) => a.sequence - b.sequence), next, replies, repliesStatus, taskUpdates };
+  // The server scopes web deliveries to this conversation. Match modern
+  // replies only after draining all pages. Legacy direct threads lack inputId.
+  const inputs = new Set([...messages.values()].filter(m => m.effect === "router").map(m => m.inputId));
+  const delivered = new Map<string, ChannelReply>();
+  for (const reply of replies) {
+    if (reply.inputId && !inputs.has(reply.inputId)) continue;
+    delivered.set(reply.id, reply);
+  }
+  return { messages: [...messages.values()].sort((a, b) => a.sequence - b.sequence), next, replies: [...delivered.values()], repliesStatus, taskUpdates };
 }
 
 export async function loadSession(endpoint: string, signal: AbortSignal, previous?: Session): Promise<Session> {

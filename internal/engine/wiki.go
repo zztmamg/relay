@@ -193,7 +193,7 @@ func (e *Engine) Wiki(ctx context.Context, actor model.Actor, project string, ca
 		return wikifs.Result{}, fmt.Errorf("%w: 这个项目没有启用 Wiki", ErrConflict)
 	}
 	switch call.Operation {
-	case "tree", "read", "search", "history", "show":
+	case "tree", "preview", "read", "search", "history", "show":
 	case "note":
 		call.Author = actor.Name
 		if call.Author == "" {
@@ -271,7 +271,7 @@ const wikiGuide = `The project Wiki is a git repository of Markdown files. It ho
 
 Reading
 - Start at index.md; it lists every page with one line on what it covers. Follow links from there, or search the directory.
-- Prefer the Wiki over guessing, and say which page a fact came from.
+- Prefer the Wiki over guessing. Cite each source as a Markdown link relative to this Wiki root, e.g. [Decision](decisions/example.md). Use plain text for paths outside the Wiki.
 
 Writing (only when your task's approved plan covers the work that produced the knowledge)
 - One topic per page. Update the existing page for a topic; create a new one only when no page fits, and add it to index.md.
@@ -279,7 +279,7 @@ Writing (only when your task's approved plan covers the work that produced the k
 - Correct what is now wrong instead of appending a contradiction. Remove what no longer applies.
 - Files under inbox/ are raw notes people saved. Fold what is durable into the right pages, then delete the note.
 - Pages under formal/ are reviewed documents. Change one only when the approved plan names that page.
-- Commit each coherent change: git add -A && git commit -m "<what changed and why>". Never rewrite history; a wrong change is fixed by a new commit.
+- Commit only the Markdown pages you intentionally edited. Use git add -- <pages> and git commit --only -m "<what changed and why>" -- <pages>. Leave others' staged or unstaged changes alone. Never rewrite history.
 - Do not store secrets, tokens or personal data.`
 
 // SaveNoteToWiki files one message its author chose from their own private

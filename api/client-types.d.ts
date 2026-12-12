@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/connections/dingtalk/project-group": {
+        parameters: {
+            query: {
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 平台所有者查看有权访问的项目所绑定的钉钉群。 */
+        get: operations["getDingTalkProjectGroup"];
+        put?: never;
+        /** @description 绑定前核验已有群。解绑要求最近读取的群标识与绑定时间。 */
+        post: operations["changeDingTalkProjectGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces": {
         parameters: {
             query?: never;
@@ -1114,7 +1134,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 全部 Markdown 页面。目录中未提交的外部修改（如 Obsidian）会先记入修改记录。 */
+        /** @description 默认先记录范围内 Markdown 页面的外部改动。引用核对请使用只读预览。 */
         get: operations["listWikiPages"];
         put?: never;
         post?: never;
@@ -1151,7 +1171,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 不区分大小写的子串匹配，按命中词数排序。 */
+        /** @description 支持中文问句检索，按相关性返回页面、命中片段和行号。 */
         get: operations["searchWiki"];
         put?: never;
         post?: never;
@@ -1386,7 +1406,10 @@ export interface components {
             owned: boolean;
             /** @description 本人所有或具有平台管理员权限 */
             manageable: boolean;
+            /** @description 已在当前执行服务登记且接入状态正常。在线状态须另行检测。 */
             ready: boolean;
+            /** @description 当前账号可以在此项目的普通会话中使用该节点，仍需检查 ready。 */
+            chatAllowed?: boolean;
             share?: components["schemas"]["NodeShare"];
         };
         Project: {
@@ -1434,7 +1457,7 @@ export interface components {
             id?: components["schemas"]["Id"];
             expectedVersion?: number;
             title: string;
-            goal: string;
+            goal?: string;
             acceptance?: string;
             delivery?: string;
             constraints?: string;
@@ -1472,7 +1495,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-            /** @description 上次交办未建立任务的原因；存在时事项仍是可编辑、可重新交办的草稿 */
+            /** @description 上次交办失败原因。若已有 start，请由原发起人重试该输入。 */
             startFailure?: string;
             start?: {
                 inputId: string;
@@ -1727,6 +1750,36 @@ export interface components {
                 "application/json": components["schemas"]["Project"];
             };
         };
+        /** @description 项目群绑定状态和授权准备情况 */
+        ProjectGroupBinding: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    bound: boolean;
+                    configured: boolean;
+                    profile_configured: boolean;
+                    current_application?: boolean;
+                    conversation_id?: string;
+                    /** Format: date-time */
+                    created_at?: string;
+                };
+            };
+        };
+        /** @description 事项和讨论已保存，交办失败或尚未确认。使用原任务重试。 */
+        SavedTaskPending: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    entry: components["schemas"]["TaskEntry"];
+                    conversationId: string;
+                    dispatchError: string;
+                };
+            };
+        };
         /** @description 稳定入口与讨论 ID */
         SavedTask: {
             headers: {
@@ -1875,6 +1928,46 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getDingTalkProjectGroup: {
+        parameters: {
+            query: {
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["ProjectGroupBinding"];
+            default: components["responses"]["Error"];
+        };
+    };
+    changeDingTalkProjectGroup: {
+        parameters: {
+            query: {
+                project_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "bind" | "unbind";
+                    conversation_id: string;
+                    /** Format: date-time */
+                    created_at?: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["ProjectGroupBinding"];
+            default: components["responses"]["Error"];
+        };
+    };
     listWorkspaces: {
         parameters: {
             query?: never;
@@ -2591,7 +2684,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    id: components["schemas"]["Id"];
+                    id: string;
                     workspaceId?: string;
                     name: string;
                     description?: string;
@@ -2866,6 +2959,7 @@ export interface operations {
         requestBody: components["requestBodies"]["Task"];
         responses: {
             200: components["responses"]["SavedTask"];
+            202: components["responses"]["SavedTaskPending"];
             default: components["responses"]["Error"];
         };
     };
@@ -2908,6 +3002,7 @@ export interface operations {
         requestBody: components["requestBodies"]["Task"];
         responses: {
             200: components["responses"]["SavedTask"];
+            202: components["responses"]["SavedTaskPending"];
             default: components["responses"]["Error"];
         };
     };
@@ -3503,7 +3598,10 @@ export interface operations {
     };
     listWikiPages: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 仅列出可见 Markdown 页面，用于会话中的引用核对，不提交外部改动。 */
+                preview?: boolean;
+            };
             header?: never;
             path: {
                 projectId: components["parameters"]["ProjectId"];

@@ -15,8 +15,10 @@ import { FeedbackPopover, type FeedbackItem } from "./ui/FeedbackPopover";
 import { request, ApiError } from "./api";
 import {
   ConnectionSettings,
+  hostChoices,
   HostSelector,
   SettingsDialog,
+  useConnections,
   type IMConnectionHealth,
 } from "./Connections";
 import type { IdentityLink } from "./IdentityLinks";
@@ -83,16 +85,19 @@ function readLocation() {
 
 function SettingsPage({
   state,
+  section,
+  onTab,
   refresh,
   save,
   saving,
 }: {
   state: RelayState;
+  section: string;
+  onTab: (section: string) => void;
   refresh: () => void;
   save: (data: Record<string, unknown>) => Promise<unknown>;
   saving: boolean;
 }) {
-  const [tab, setTab] = useState("account");
   const [defaults, setDefaults] = useState({
     default_node: state.settings.default_node || "local",
     local_project_root: state.settings.local_project_root || "",
@@ -104,6 +109,7 @@ function SettingsPage({
     ["projects", "项目默认设置"],
     ["im", "IM"],
   ];
+  const tab = tabs.some(([id]) => id === section) ? section : "account";
   return (
     <div className="page-content settings-page">
       <div className="page-toolbar">
@@ -121,7 +127,7 @@ function SettingsPage({
             aria-selected={tab === id}
             aria-controls={`settings-panel-${id}`}
             tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}
+            onClick={() => onTab(id)}
             onKeyDown={(e) => {
               const next =
                 e.key === "ArrowRight"
@@ -135,7 +141,7 @@ function SettingsPage({
                         : -1;
               if (next >= 0) {
                 e.preventDefault();
-                setTab(tabs[next][0]);
+                onTab(tabs[next][0]);
                 document
                   .getElementById(`settings-tab-${tabs[next][0]}`)
                   ?.focus();
@@ -211,6 +217,7 @@ function SettingsPage({
       >
         <ConnectionSettings
           section="im"
+          active={tab === "im"}
           health={state.health.im}
           owner={owner}
           onProviders={() => {}}
@@ -232,12 +239,14 @@ export function ProjectModal({
   onClose,
   onCreate,
   creating,
+  onNodes,
   defaultNode = "local",
   feedback = [],
 }: {
   onClose: () => void;
   onCreate: (data: ProjectInput) => Promise<void>;
   creating: boolean;
+  onNodes: () => void;
   defaultNode?: string;
   feedback?: FeedbackItem[];
 }) {
@@ -245,11 +254,17 @@ export function ProjectModal({
     [name, setName] = useState(""),
     [path, setPath] = useState(""),
     [description, setDescription] = useState("");
+  const config = useConnections();
+  const hostReady = hostChoices(config.data).some(item => item.id === node && item.ready);
+  const remote = config.data?.nodes?.find(item => item.id === node);
+  const needsPath = !!remote && !remote.project_root?.startsWith("/");
+  const canCreate = !creating && !!name.trim() && hostReady && !config.error && (!needsPath || !!path.trim());
   const requestKey = useRef<{ signature: string; id: string } | undefined>(
     undefined,
   );
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (!canCreate) return;
     const signature = JSON.stringify([
       node,
       name.trim(),
@@ -285,15 +300,17 @@ export function ProjectModal({
           />
         </label>
         <label>
-          <span>默认工作目录（可选）</span>
+          <span>默认工作目录{needsPath ? "（必填）" : "（可选）"}</span>
           <input
             aria-label="项目目录"
+            required={needsPath}
             value={path}
             onChange={(e) => setPath(e.target.value)}
             placeholder="节点上的绝对路径"
           />
           <small className="field-hint project-path-hint">
-            助手在这个目录里读写文件。可以是已有的代码仓库，也可以是空目录；不填就用这台机器的默认项目目录。
+            {needsPath ? "所选节点没有默认项目目录。请填写项目在这台机器上的绝对路径。" :
+              "助手在这个目录里读写文件。可以是已有的代码仓库，也可以是空目录。不填就用这台机器的默认项目目录。"}
           </small>
         </label>
         <label>
@@ -316,7 +333,7 @@ export function ProjectModal({
           <Button
             className="button primary"
             type="submit"
-            disabled={creating || !name.trim()}
+            disabled={!canCreate}
           >
             {creating ? "保存中…" : "创建项目"}
           </Button>
@@ -325,7 +342,9 @@ export function ProjectModal({
           className="project-registration-feedback"
           side="bottom"
           label="操作结果"
-          items={feedback}
+          items={config.error ? [{ id: "nodes", message: "节点暂不可读取。", tone: "error", actions: <Button type="button" onClick={config.refresh}>重试</Button> }]
+            : config.data && !hostReady ? [{ id: "host", message: "所选节点尚不可用，请先完成接入或选择其他节点。", tone: "warning",
+              actions: <Button type="button" onClick={onNodes}>去节点</Button> }] : feedback}
         />
       </form>
     </SettingsDialog>
@@ -422,6 +441,8 @@ export default function App() {
     if (current.workspace) p.set("workspace", current.workspace);
     if (current.chat) p.set("chat", current.chat);
     if (current.section) p.set("section", current.section);
+    const wikiPage = new URLSearchParams(location.search).get("wikiPage");
+    if (current.section === "wiki" && wikiPage) p.set("wikiPage", wikiPage);
     history.replaceState(null, "", `?${p}`);
   }, []);
   function navigate(
@@ -588,8 +609,12 @@ export default function App() {
   return (
     <LiveUpdates key={state.actor.id} onState={refresh} onConnection={updateConnection} revision={state.revision}>
     <PeopleProvider>
-    {route.view === "superagent" && route.project === "@private" && <SetupGuide owner={state.actor.role === "owner"} projects={state.projects.length}
-      onOpen={view => { if (view === "projects") setProjectModal(true); else navigate(view, "@private", "", false); }} />}
+    {route.view === "superagent" && route.project === "@private" && !navigationOpen && <SetupGuide owner={state.actor.role === "owner"} actorId={state.actor.id} projects={state.projects.length}
+      onOpen={view => {
+        if (view === "projects") setProjectModal(true);
+        else if (view === "nodes") navigate("nodes", "@private");
+        else navigate("settings", "@private", "", false, { section: view });
+      }} />}
     {bindToken && <BindDialog token={bindToken} actor={state.actor} onDone={linked => { setBindToken(""); if (linked) { void refresh(); setFeedback({ message: "钉钉账号已关联", tone: "info" }); } }} />}
     <WorkspaceScope key={state.actor.id} workspaceId={route.workspace} projects={state.projects}>{scope => (
     <div
@@ -698,6 +723,7 @@ export default function App() {
               onCollapse={() => { setCollapsed(true); setNavigationOpen(false); }}
               projects={state.projects}
               actorId={state.actor.id}
+              owner={state.actor.role === "owner"}
               route={{
                 workspace: scope.workspace?.id,
                 conversation: route.chat,
@@ -748,6 +774,8 @@ export default function App() {
           <SettingsPage
             key={state.actor.id}
             state={state}
+            section={route.section}
+            onTab={section => navigate("settings", route.project, "", false, { section })}
             refresh={() => void refresh()}
             saving={busy}
             save={(data) => command("settings.update", data)}
@@ -777,6 +805,7 @@ export default function App() {
       {projectModal && (
         <ProjectModal
           onClose={() => setProjectModal(false)}
+          onNodes={() => { setProjectModal(false); navigate("nodes"); }}
           onCreate={async data => { await createProject(data, scope.workspace?.id); scope.refreshProjects(); }}
           creating={busy}
           defaultNode={state.settings.default_node}

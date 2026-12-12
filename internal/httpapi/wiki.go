@@ -45,7 +45,11 @@ func (s *Server) wiki(w http.ResponseWriter, r *http.Request, actor model.Actor)
 		status, err := s.e.ConfigureWiki(r.Context(), actor, project, in.Enabled, in.NodeID, in.Directory)
 		s.productResult(w, status, err)
 	case op == "pages" && r.Method == http.MethodGet:
-		run(wikifs.Call{Operation: "tree"})
+		if q.Get("preview") == "true" {
+			run(wikifs.Call{Operation: "preview"})
+		} else {
+			run(wikifs.Call{Operation: "tree"})
+		}
 	case op == "page" && r.Method == http.MethodGet:
 		run(wikifs.Call{Operation: "read", Path: q.Get("path")})
 	case op == "search" && r.Method == http.MethodGet:

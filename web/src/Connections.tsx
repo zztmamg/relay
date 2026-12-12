@@ -7,15 +7,16 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronLeft, ChevronRight, Download, ExternalLink, KeyRound, Loader2, Plus, Search, Settings2, X } from "lucide-react";
 import { DingTalkDoctor } from "./DingTalkDoctor";
 import { request } from "./api";
+import { useResource } from "./product";
 import { DEFAULT_API, catalogLabel, formatName, formats, refreshCatalog, type ConfiguredModel, type ModelDiscovery, type Provider } from "./modelCatalog";
 import { ModelSettingsRow } from "./ModelSettings";
 import modelSettings from "./ui/DshModelSettings.module.css";
 export { providersForRuntime } from "./modelCatalog";
 export type { ConfiguredModel, Provider } from "./modelCatalog";
 
-export type NodeConfig = { owner_id?:string; can_manage?:boolean; project_root?:string; id: string; name: string; name_customized?: boolean; hostname?: string; setup_state?:string; setup_error?:string; ssh_host: string; binary: string; port?: number; identity_file?: string };
+export type NodeConfig = { owner_id?:string; can_manage?:boolean; project_root?:string; id: string; name: string; name_customized?: boolean; hostname?: string; setup_state?:string; setup_error?:string; runtime_ready?:boolean; ssh_host: string; binary: string; port?: number; identity_file?: string };
 type DingTalk = { web_url?: string; dws_profile?: string; enabled: boolean; client_id: string; client_secret?: string };
-export type Connections = { providers: Provider[]; dingtalk: DingTalk; dingtalk_secret_configured: boolean; nodes: NodeConfig[]; local_node_name?: string; local_node_visible?:boolean; local_node_manageable?:boolean; local_node_owner_id?:string };
+export type Connections = { providers: Provider[]; dingtalk: DingTalk; dingtalk_secret_configured: boolean; nodes: NodeConfig[]; local_node_name?: string; local_node_visible?:boolean; local_node_ready?:boolean; local_node_manageable?:boolean; local_node_owner_id?:string; work_node?:string; work_node_ready?:boolean };
 export const LOCAL_NODE_NAME_PLACEHOLDER = "主机名待获取";
 const blankProvider = (): Provider => ({ id: "", name: "", base_url: "", api: DEFAULT_API, key_configured: false, models: [] });
 const post = <T,>(path: string, data: unknown) => request<T>(path, { method: "POST", body: JSON.stringify(data) });
@@ -161,7 +162,7 @@ type IMInboundHealth = {
 };
 export type IMConnectionHealth = { configured: boolean; connected: boolean; started?: boolean; error?: string; last_message_at?: string; last_reply_at?: string; delivery_error?: string; inbound?: IMInboundHealth };
 
-export function ConnectionSettings({ owner, onProviders, section, health = { configured: false, connected: false } }: { owner: boolean; onProviders: (providers: Provider[]) => void; section: "providers" | "im"; health?: IMConnectionHealth }) {
+export function ConnectionSettings({ owner, onProviders, section, active = true, health = { configured: false, connected: false } }: { owner: boolean; onProviders: (providers: Provider[]) => void; section: "providers" | "im"; active?: boolean; health?: IMConnectionHealth }) {
   const [config, setConfig] = useState<Connections | null>(null);
   const [connectionHealth, setConnectionHealth] = useState(health);
   const [, setChecking] = useState(false);
@@ -175,24 +176,45 @@ export function ConnectionSettings({ owner, onProviders, section, health = { con
   useEffect(() => { let live = true; void request<Connections>("/api/connections").then(c => { if (!live) return; setConfig(c); setDing(c.dingtalk); if (section === "providers") onProviders(c.providers); }).catch(e => { if (live) setError(errorText(e)); }); return () => { live = false; }; }, []);
   const savedProvider = (p: Provider) => { setConfig(c => { if (!c) return c; return { ...c, providers: c.providers.some(x => x.id === p.id) ? c.providers.map(x => x.id === p.id ? p : x) : [...c.providers, p] }; }); const providers = config?.providers || []; onProviders(providers.some(x => x.id === p.id) ? providers.map(x => x.id === p.id ? p : x) : [...providers, p]); };
   if (section === "providers") return <div className="supplier-settings"><div className="settings-pane-heading"><div><h3>模型供应商</h3><p>先连接服务，按需添加模型，再为 Agent 分配。</p></div><span className="settings-count">{config?.providers.length || 0} 个供应商</span></div><FeedbackPopover className="connection-feedback" side="bottom" label="供应商列表反馈" items={error ? [{id:"providers-error",message:error,tone:"error"}] : !config ? [{id:"providers-loading",message:"正在加载供应商…",loading:true}] : []}/>{config && <ProviderCards providers={config.providers} owner={owner} onEdit={p => setEditing({ provider: p || blankProvider(), isNew: !p })} />}{editing && <ProviderEditor initial={editing.provider} isNew={editing.isNew} owner={owner} onSave={savedProvider} onClose={() => setEditing(null)} />}</div>;
-  return <section className="settings-section connection-settings im-settings"><div className="settings-pane-heading"><div><h3>钉钉</h3><p>填入应用凭证即可连接；成员私聊机器人获取 15 分钟关联链接即可绑定账号。</p></div><div className="im-config-links"><a className="action-link" href="https://open-dev.dingtalk.com/" target="_blank" rel="noreferrer">开发者后台 <ExternalLink size={14} aria-hidden="true"/></a><a className="action-link" href="https://opensource.dingtalk.com/developerpedia/docs/explore/tutorials/stream/bot/java/create-bot/" target="_blank" rel="noreferrer">官方教程 <ExternalLink size={14} aria-hidden="true"/></a></div></div>
+  return <section className="settings-section connection-settings im-settings"><div className="settings-pane-heading"><div><h3>钉钉</h3><p>填写应用凭证并启用 Stream 连接。成员私聊机器人即可获取 15 分钟有效的账号关联链接。</p></div><div className="im-config-links"><a className="action-link" href="https://open-dev.dingtalk.com/" target="_blank" rel="noreferrer">开发者后台 <ExternalLink size={14} aria-hidden="true"/></a><a className="action-link" href="https://opensource.dingtalk.com/developerpedia/docs/explore/tutorials/stream/bot/java/create-bot/" target="_blank" rel="noreferrer">官方教程 <ExternalLink size={14} aria-hidden="true"/></a></div></div>
     <FeedbackPopover className="connection-feedback" side="bottom" label="IM 配置反馈" items={[...(error ? [{id:"im-error",message:error,tone:"error" as const}] : []), ...(notice ? [{id:"im-notice",message:notice}] : [])]}/>
     <fieldset className="connection-fields" id="dingtalk-application" disabled={!owner || busy || !config}>
       <div className="form-columns"><label><span>Client ID / AppKey</span><input value={ding.client_id} onChange={e => setDing({ ...ding, client_id: e.target.value })} /></label><label><span>Client Secret / AppSecret</span><input type="password" autoComplete="new-password" value={ding.client_secret || ""} placeholder={config?.dingtalk_secret_configured ? "已保存 · 留空保留" : "输入应用密钥"} onChange={e => setDing({ ...ding, client_secret: e.target.value })} /></label></div>
       <label className="checkbox-label"><input type="checkbox" checked={ding.enabled} onChange={e => setDing({ ...ding, enabled: e.target.checked })} />启用钉钉连接</label>
       <Button type="button" className="button primary" onClick={() => { setBusy(true); setError(""); setNotice(""); const origin = window.location.origin; const payload = !isLocalAddress(origin) ? { ...ding, web_url: origin } : ding; void post("/api/connections/dingtalk", payload).then(async () => { const c = await request<Connections>("/api/connections"); setConfig(c); setDing(c.dingtalk); await checkConnection(); setNotice(ding.enabled ? "配置已保存。" : "钉钉连接已关闭。"); }).catch(e => setError(errorText(e))).finally(() => setBusy(false)); }}>{busy ? <Loader2 className="spin" size={15} /> : <Check size={15} />}保存并应用</Button>
     </fieldset>
-    <DWSAuthorization owner={owner} onAuthorized={profile=>setDing(current=>current.dws_profile===profile?current:{...current,dws_profile:profile})}/>
-    <DingTalkDoctor owner={owner} health={connectionHealth} />
+    {active && <DWSAuthorization owner={owner} profileConfigured={!!ding.dws_profile} onAuthorized={profile=>setDing(current=>current.dws_profile===profile?current:{...current,dws_profile:profile})}/>}
+    {active && <DingTalkDoctor owner={owner} health={connectionHealth} />}
   </section>;
 }
 
+export function useConnections() {
+  return useResource<Connections>("/api/connections", 5000, ["nodes", "settings"]);
+}
+
+export function nodeReady(node: NodeConfig) {
+  return node.runtime_ready !== false && (!node.setup_state || node.setup_state === "ready");
+}
+
+export function hostChoices(config?: Connections, includeLocal = true, ownedBy?: string) {
+  if (!config) return [];
+  const local = includeLocal && config.local_node_visible !== false
+    ? [{ id: "local", label: (config.local_node_name || "控制主机") + (config.local_node_ready === false ? " · 运行环境不可用" : ""), ready: config.local_node_ready !== false }] : [];
+  const remote = (config.nodes || []).filter(node => node.id !== "local" && (!ownedBy || node.owner_id === ownedBy)).map(node => {
+    const ready = nodeReady(node);
+    const reason = !node.setup_state ? "仅登记 SSH，需完成接入" : node.setup_state === "ready" ? "运行环境不可用" : "接入未完成";
+    return { id: node.id, label: [node.name || node.id, ready ? node.ssh_host : reason].filter(Boolean).join(" · "), ready };
+  });
+  return [...local, ...remote];
+}
+
 export function HostSelector({ value, onChange, includeLocal = true, ownedBy }: { value: string; onChange: (id: string) => void; includeLocal?: boolean; ownedBy?: string }) {
-  const [nodes, setNodes] = useState<NodeConfig[]>([]);
-  const [localName, setLocalName] = useState(LOCAL_NODE_NAME_PLACEHOLDER);
-  const [localVisible, setLocalVisible] = useState(false);
-  useEffect(() => { let live = true; void request<Connections>("/api/connections").then(c => { if (live) { setNodes(c.nodes || []); setLocalName(c.local_node_name || LOCAL_NODE_NAME_PLACEHOLDER); setLocalVisible(c.local_node_visible !== false); } }).catch(() => {}); return () => { live = false; }; }, []);
-  return <Select value={value} onValueChange={selectedValue => onChange(selectedValue)}>{includeLocal && localVisible && <option value="local">{localName}</option>}{nodes.filter(n => !ownedBy || n.owner_id === ownedBy).map(n => <option value={n.id} key={n.id} disabled={!!n.setup_state && n.setup_state !== "ready"}>{n.name || n.id} · {n.setup_state && n.setup_state !== "ready" ? "接入未完成" : n.ssh_host}</option>)}</Select>;
+  const config = useConnections();
+  const choices = hostChoices(config.data, includeLocal, ownedBy);
+  return <Select value={choices.some(item => item.id === value) ? value : ""} onValueChange={id => { if (id) onChange(id); }} disabled={!choices.length}>
+    <option value="" disabled>{config.error ? "节点读取失败" : !config.data ? "正在读取节点…" : choices.length ? "请选择节点" : "没有可用节点"}</option>
+    {choices.map(item => <option key={item.id} value={item.id} disabled={!item.ready}>{item.label}</option>)}
+  </Select>;
 }
 
 export function useHostNames() {

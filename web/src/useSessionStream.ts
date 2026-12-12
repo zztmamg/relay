@@ -134,7 +134,7 @@ class SessionFeed {
     clearInterval(this.stallTimer)
     this.stallTimer = setInterval(() => {
       if (!this.source || isHidden() || !isOnline() || this.terminal) return
-      const since = this.state.lastFrameAt ?? this.openedAt ?? Date.now()
+      const since = Math.max(this.state.lastFrameAt ?? 0, this.openedAt ?? 0)
       if (Date.now() - since < STALL_MS) return
       this.closeSource()
       this.publish({
@@ -203,16 +203,8 @@ class SessionFeed {
         ? EventSource.CLOSED
         : 2
 
-    source.onopen = () => {
-      if (this.source !== source) return
-      this.publish({
-        ...this.state,
-        link: 'live',
-        offline: false,
-        resumedAt: this.state.link === 'retrying' ? Date.now() : this.state.resumedAt,
-      })
-    }
-
+    // A proxy may accept the connection without forwarding any data. Keep
+    // HTTP recovery and the interrupted state until an actual frame arrives.
     source.onerror = () => {
       if (this.source !== source) return
       const closed = source.readyState === CLOSED
@@ -231,21 +223,23 @@ class SessionFeed {
 
     source.onmessage = (event) => {
       if (this.source !== source) return
+      const value = JSON.parse(event.data)
       if (event.lastEventId) this.cursor = event.lastEventId
       const now = Date.now()
-      this.failures = 0
-      const value = JSON.parse(event.data)
+      if (value.type !== 'error') this.failures = 0
       const state: StreamState = {
         ...this.state,
         link: 'live',
         offline: false,
         lastFrameAt: now,
+        resumedAt: this.state.link === 'retrying' ? now : this.state.resumedAt,
       }
       switch (value.type) {
         case 'snapshot':
           this.publish({
             ...state,
             live: undefined,
+            running: undefined,
             events: merge(state.events, value.events),
             projections: value.projections,
           })
@@ -283,7 +277,7 @@ class SessionFeed {
           }
           this.closeSource()
           this.publish({
-            ...state,
+            ...this.state,
             link: 'retrying',
           })
           this.scheduleReconnect()

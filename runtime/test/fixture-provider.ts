@@ -157,6 +157,24 @@ class ScriptedAdapter extends LlmAdapter {
         break
       }
     } else if (deployment) call = deployment.call
+    else if (options.model === 'worker-test' && history.includes('BLOCKED_REVISION')) {
+      const has = (id: string) => options.messages.some(message => message.role === 'tool' && message.toolCallId === id)
+      const version = history.includes('人工拒绝了方案版本 1') ? 2 : 1
+      if (!has('proposal-' + version)) call = { id: 'proposal-' + version, name: 'relay_plan', arguments: {
+        goal: '提交第 ' + version + ' 版交付方案', scope: '仅本任务目录', acceptance: ['只追加一条记录'],
+        steps: ['等待本版批准', '追加并核对记录'], completionTarget: 'approved.txt',
+      } }
+      else if (!has('wait-' + version)) call = { id: 'wait-' + version, name: 'orchestrator_report',
+        arguments: { state: 'blocked', summary: '等待人工批准方案 ' + version } }
+      else if (history.includes('Relay 平台已记录人工批准，方案版本 2')) {
+        if (!has('approved-write')) call = { id: 'approved-write', name: 'bash', arguments: {
+          description: '追加一次获批记录并核对内容', command: "printf 'approved\\n' >> approved.txt && test \"$(cat approved.txt)\" = approved",
+        } }
+        else if (!has('approved-ready')) call = { id: 'approved-ready', name: 'orchestrator_report', arguments: {
+          state: 'ready', summary: '批准后仅追加一条记录。', evidence: [{ criterion: 0, callIds: ['approved-write'], explanation: '追加后读取文件，确认只有一条 approved。' }],
+        } }
+      }
+    }
     else if (options.model === 'worker-test' && history.includes('CODE_TASK')) {
       const source = history.match(/CODE_TASK ([A-Za-z0-9_/.-]+)/)?.[1]
       if (!source) throw new Error('Code fixture source is missing')

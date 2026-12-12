@@ -48,7 +48,7 @@ textarea,
 }
 input::placeholder,
 textarea::placeholder {
-  color: #b0b0b4;
+  color: var(--muted);
 }
 
 .app-shell {
@@ -532,7 +532,7 @@ textarea::placeholder {
   font-weight: 400;
 }
 .field-hint {
-  color: #aaaab0;
+  color: var(--muted);
   font-size: var(--font-12);
   font-weight: 400;
 }

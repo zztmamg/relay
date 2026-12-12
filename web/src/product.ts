@@ -56,6 +56,12 @@ export const json = (method: string, body: unknown = {}) => ({
 });
 export const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "操作失败，请重试";
+// The message can be durable before the assistant accepts it, even on HTTP 202.
+export function deliveryIssue(message: Pick<Message, "deliveryState" | "error">) {
+  if (message.deliveryState === "failed") return `消息已保存，投递失败。${message.error || ""}`;
+  if (message.deliveryState === "pending") return "消息已保存，正在等待投递回执。";
+  return "";
+}
 export const dateText = (value?: string | number) =>
   value
     ? new Date(value).toLocaleString("zh-CN", {
@@ -110,7 +116,8 @@ export function useOperation() {
 export function taskStage(task: ProductTask) {
   const t = task.runtime;
   if (task.runtimeStatus === "unavailable") return "运行状态暂不可读取";
-  if (!task.entry.start && !t) return task.entry.startFailure ? "未被接手" : "共同讨论";
+  if (!t && task.entry.startFailure) return "未被接手";
+  if (!task.entry.start && !t) return "共同讨论";
   if (!t) return "等待交办回执";
   if (t.ended) {
     const label =
@@ -136,12 +143,12 @@ export function taskStage(task: ProductTask) {
     );
   if (t.queue?.reason === "ordinary_directory_busy") return "等待执行目录";
   if (t.delivery) return "投递待核对";
-  if (!t.plan) return "调查与规划";
-  if (t.planDecision?.decision === "reject") return "方案待修订";
-  if (!t.plan.approval) return "等待方案批准";
+  if (t.plan && !t.plan.approval && t.planDecision?.decision !== "reject") return "等待方案批准";
   if (t.questions?.some((q) => !q.answer)) return "等待回答";
+  if (t.planDecision?.decision === "reject") return "方案待修订";
   if (t.report?.state === "blocked") return "受阻";
   if (t.report?.state === "failed") return "执行失败";
+  if (!t.plan) return "调查与规划";
   return "进行中";
 }
 

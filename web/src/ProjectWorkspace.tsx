@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -18,6 +18,7 @@ import {
   Clock3,
   CircleStop,
   CircleAlert,
+  X,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
 import "./project-workspace.css";
@@ -32,13 +33,16 @@ import { MarkdownMessage } from "./Conversation";
 import { ProductConversation, ProcessView, type SelectedTaskMessages } from "./ProductConversation";
 import { SuperagentFiles } from "./SuperagentFiles";
 import { WikiPanel } from "./Wiki";
+import { ProjectWikiLinks } from "./WikiLinks";
 import { Deployments } from "./Deployments";
 import { ProjectToolsPanel } from "./ProjectTools";
 import { ProjectNodes, type ProjectNode } from "./ProjectNodes";
+import { ProjectGroupBinding } from "./ProjectGroupBinding";
 import { ModelChoice } from "./Superagent";
 import {
   completeOperation,
   dateText,
+  deliveryIssue,
   enc,
   json,
   stableId,
@@ -49,9 +53,19 @@ import {
   errorText,
   type ProductTask,
   type Conversation,
+  type Message,
   type Schema,
 } from "./product";
 import { usePeople } from "./people";
+
+async function sendToAssistant(conversationId: string, id: string, text: string) {
+  const message = await request<Message>(`/api/conversations/${enc(conversationId)}/messages`,
+    json("POST", { id, text, delivery: "ai" }));
+  const issue = deliveryIssue(message);
+  if (issue) throw new Error(`${issue} 可重试同一条消息。`);
+  if (message.deliveryState !== "accepted") throw new Error("助手尚未确认接收，请先核对会话记录。");
+  return message;
+}
 
 function matchesTaskFilter(task: ProductTask, filter: string) {
   return filter === "all" ||
@@ -112,7 +126,8 @@ export function ProjectWorkspace({
   onLeave: () => void;
 }) {
   const people = usePeople();
-  const [revising, setRevising] = useState(false), [revision, setRevision] = useState("");
+  const [revision, setRevision] = useState<{ entryId: string; version: number; reason: string; decided: boolean }>();
+  const [dispatchFailure, setDispatchFailure] = useState<{ id: string; reason: string }>();
   const hostNames = useHostNames();
   const base = `/api/projects/${enc(projectId)}`,
     project = useResource<ProductProject>(base, 10000),
@@ -131,8 +146,36 @@ export function ProjectWorkspace({
   const [filter, setFilter] = useState("all");
   const [layout, setLayout] = useState<"list" | "board">("list");
   const [query, setQuery] = useState("");
-  const [showDetails, setShowDetails] = useState(() => window.innerWidth > 1100);
-  useEffect(() => { setShowDetails(window.innerWidth > 700); }, [taskId]);
+  const [showDetails, setShowDetails] = useState(() => window.innerWidth > 700);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const detailsPanel = useRef<HTMLDivElement>(null);
+  const [discussionRequest, setDiscussionRequest] = useState(0);
+  useEffect(() => {
+    let wide = window.innerWidth > 700;
+    setShowDetails(wide);
+    setDiscussionRequest(0);
+    const resize = () => {
+      if (wide === (window.innerWidth > 700)) return;
+      wide = !wide;
+      if (!wide && detailsPanel.current?.contains(document.activeElement)) detailsButton.current?.focus();
+      setShowDetails(wide);
+    };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [taskId]);
+  const closeDetails = () => {
+    setShowDetails(false);
+    detailsButton.current?.focus();
+  };
+  useEffect(() => {
+    if (!showDetails || !taskId || window.innerWidth > 700) return;
+    detailsPanel.current?.focus({ preventScroll: true });
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) closeDetails();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [showDetails, taskId]);
   const op = useOperation();
   const conversation = useResource<Conversation>(
     section === "group"
@@ -149,6 +192,11 @@ export function ProjectWorkspace({
     project.data?.ownerId === actorId ||
     !!project.data?.admins?.includes(actorId) ||
     (owner && !!project.data && !project.data.accessVersion);
+  const revising = revision && revision.entryId === task?.entry.id && revision.version === task.runtime?.plan?.version;
+  const failedDispatch = task && !task.runtime && !task.entry.start?.acceptedAt &&
+    (task.entry.startFailure || (dispatchFailure?.id === taskId && dispatchFailure?.reason));
+  const repairDirectory = admin && owner && project.data?.path === ""
+    ? <Button onClick={() => { op.clear(); onNavigate("", "settings"); }}>去补全工作目录</Button> : undefined;
   const members = [
     ...new Set(
       [
@@ -172,18 +220,49 @@ export function ProjectWorkspace({
       text,
     );
     if (value) {
+      if (path === "dispatch") setDispatchFailure(undefined);
       tasks.refresh();
       conversation.refresh();
     }
     return value;
   };
+  const dispatch = () => {
+    if (task) void mutate("dispatch", { version: task.entry.version }, "此版本已交办，等待方案。");
+  };
   return (
+    <ProjectWikiLinks key={projectId} projectId={projectId}>
     <section className="product-project" aria-label="项目工作台" data-section={section} data-task={!!taskId} data-details={showDetails}>
       <header className="project-page-header">
         <div className="project-breadcrumb">
           <span>项目</span><ChevronRight size={13}/>
           <Button onClick={() => onNavigate("", "tasks")}>{project.data?.name || "项目"}</Button>
           <ChevronRight size={13}/><strong>{{tasks:"任务",assistant:"项目助手",group:"项目群",sessions:"会话",wiki:"Wiki",settings:"项目设置"}[section]}</strong>
+        </div>
+        <div className="project-feedback-slot">
+          <FeedbackPopover
+            side="bottom"
+            label="项目反馈"
+            items={[
+              ...(op.feedback && !revising && !stop ? [{ id: "action", ...op.feedback,
+                actions: section === "group" && op.feedback.tone === "error" ? repairDirectory : undefined }] : []),
+              ...(failedDispatch && !op.feedback ? [{
+                id: "dispatch", tone: "error" as const,
+                message: `事项已保存，${task?.entry.start ? "交办结果待核对。" : "交办失败。"}${failedDispatch}`,
+                actions: repairDirectory || (task?.allowedActions.includes("dispatch") &&
+                  <Button disabled={op.busy} onClick={dispatch}>重试交办</Button>),
+              }] : []),
+              ...(tasks.error && tasks.data ? [{
+                id: "stale", tone: "error" as const, message: "运行状态读取失败，当前内容是上次读取的记录。请刷新后核对。",
+              }] : []),
+              ...[project.error, !tasks.data && tasks.error || "", conversation.error]
+                .filter(Boolean)
+                .map((message, i) => ({
+                  id: String(i),
+                  message,
+                  tone: "error" as const,
+                })),
+            ]}
+          />
         </div>
         <Button
           aria-label="刷新项目"
@@ -213,7 +292,6 @@ export function ProjectWorkspace({
           </Button>
         ))}
       </nav>
-      <FeedbackPopover label="项目状态反馈" items={tasks.error ? [{id:"stale",tone:"error",message:"运行状态读取失败，当前内容是上次读取的记录。请刷新后核对。"}] : []}/>
       {section === "tasks" &&
         (!taskId ? (
           <div className="project-collection">
@@ -262,7 +340,10 @@ export function ProjectWorkspace({
                     on a phone the details panel starts closed, so a plain label
                     would hide that an approval or a question is waiting. */}
                 {task.runtime && !task.runtime.ended && ((task.runtime.plan && !task.runtime.plan.approval && task.runtime.planDecision?.decision !== "reject") || task.runtime.questions?.some(q => !q.answer))
-                  ? <Button className="product-badge product-badge-action" onClick={() => document.querySelector(".task-work")?.scrollIntoView({ block: "start", behavior: "smooth" })}>{taskStage(task)} · 去处理</Button>
+                  ? <Button className="product-badge product-badge-action" onClick={() => {
+                      if (window.innerWidth <= 700) setShowDetails(false);
+                      setDiscussionRequest(value => value + 1);
+                    }}>{taskStage(task)} · 去处理</Button>
                   : <span className="product-badge">{taskStage(task)}</span>}
                 <h3>{task.entry.title}</h3>
                 <p title={task.runtime?.execution?.directory}>{task.runtime?.nodeId ? `执行节点 · ${hostNames[task.runtime.nodeId] || task.runtime.nodeId}` : task.entry.start || task.entry.ticketId ? "执行节点待确认" : "尚未交办"}</p>
@@ -273,13 +354,7 @@ export function ProjectWorkspace({
                   <Button
                     className="button primary"
                     disabled={op.busy}
-                    onClick={() =>
-                      void mutate(
-                        "dispatch",
-                        { version: task.entry.version },
-                        "此版本已交办，等待方案。",
-                      )
-                    }
+                    onClick={dispatch}
                   >
                     交办此版本
                   </Button>
@@ -311,7 +386,7 @@ export function ProjectWorkspace({
                     文件与差异
                   </Button>
                 )}
-                <Button aria-label="任务资料" title="任务资料" aria-pressed={showDetails} onClick={()=>setShowDetails(value=>!value)}><PanelRight size={16}/></Button>
+                <Button ref={detailsButton} aria-label="任务资料" title="任务资料" aria-controls="task-details" aria-expanded={showDetails} onClick={()=>setShowDetails(value=>!value)}><PanelRight size={16}/></Button>
                 <Popover.Root><Popover.Trigger asChild><Button aria-label="更多任务操作" title="更多任务操作"><MoreHorizontal size={18}/></Button></Popover.Trigger><Popover.Portal><Popover.Content className="project-action-menu" sideOffset={6} align="end" collisionPadding={12}>
                   <Popover.Close asChild><Button onClick={() => setEditing(true)}>编辑事项资料</Button></Popover.Close>
                   {task.runtime && <Popover.Close asChild><Button onClick={() => setDeploy(true)}>发布与迁移</Button></Popover.Close>}
@@ -319,15 +394,20 @@ export function ProjectWorkspace({
                 </Popover.Content></Popover.Portal></Popover.Root>
               </div>
             </header>
-            <div className="product-task-body">
-              <div className="product-task-facts">
-                <div className="project-properties-heading"><strong>任务资料</strong><span>{taskStage(task)}</span></div>
+            <div className="product-task-body" onFocus={event => {
+              if (showDetails && window.innerWidth <= 700 && !detailsPanel.current?.contains(event.target)) setShowDetails(false);
+            }}>
+              {showDetails && <div aria-hidden="true" className="task-details-backdrop" onClick={closeDetails} />}
+              <div className="product-task-facts" id="task-details" ref={detailsPanel} role="region" aria-label="任务资料" tabIndex={-1}>
+                <div className="project-properties-heading"><strong>任务资料</strong><span>{taskStage(task)}</span>
+                  <Button variant="icon" aria-label="关闭任务资料" onClick={closeDetails}><X size={18} /></Button>
+                </div>
                 <dl className="project-properties"><div><dt>创建者</dt><dd>{people.name(task.entry.ownerId)}</dd></div><div><dt>执行节点</dt><dd>{task.runtime?.nodeId ? hostNames[task.runtime.nodeId] || task.runtime.nodeId : (task.entry.start || task.entry.ticketId ? "待确认" : "待交办")}</dd></div><div><dt>方案</dt><dd>{task.runtime?.plan ? `v${task.runtime.plan.version} · ${task.runtime.plan.approval ? "已批准" : "待确认"}` : task.runtimeStatus === "unavailable" ? "暂不可读取" : "尚未提出"}</dd></div></dl>
                 <dl className="project-properties"><div><dt>参与人员</dt><dd>{(task.entry.participants || [task.entry.ownerId]).map(id => people.name(id)).join("、") || "尚未选择"}</dd></div><div><dt>群内同步</dt><dd>{task.entry.syncToGroup ? "已开启" : "未开启"}</dd></div></dl>
                 {task.entry.messageSource && <details className="task-source-messages"><DisclosureSummary>来源群消息 · {task.entry.messageSource.messages.length} 条</DisclosureSummary>
                   {task.entry.messageSource.messages.map(message => <blockquote key={`${message.kind}:${message.id}`}><small>{message.actorId ? people.name(message.actorId) : "项目助手"} · {dateText(message.createdAt)}</small><MarkdownMessage text={message.text} /></blockquote>)}
                 </details>}
-                {!task.runtime && task.entry.startFailure && <p className="task-start-failure" role="status">上次交办没有建立任务：{task.entry.startFailure}你可以修改内容后重新交办。</p>}
+                {!task.runtime && task.entry.startFailure && <p className="task-start-failure">上次交办失败。{task.entry.startFailure}</p>}
                 <details open={!task.runtime?.plan}>
                   <DisclosureSummary>最初的请求 · v{task.entry.version}</DisclosureSummary>
                   <MarkdownMessage text={task.entry.goal} />
@@ -375,7 +455,8 @@ export function ProjectWorkspace({
                   conversation={conversation.data}
                   actorId={actorId}
                   members={members}
-                  lead={<TaskWork task={task}>{(
+                  discussionRequest={discussionRequest}
+                  lead={<TaskWork task={task} discussionRequest={discussionRequest} onHandled={() => setDiscussionRequest(0)}>{(
                     <>
                 {task.runtime?.pause && (
                   <p className="product-state-note">
@@ -387,8 +468,9 @@ export function ProjectWorkspace({
                     {task.runtime.pause.state === "paused" && !task.runtime.ended && (
                       // An explicit request to continue is what the assistant
                       // needs before it resumes; the button sends exactly that.
-                      <Button className="button secondary small" disabled={op.busy} onClick={() => void op.run(() => request(`/api/conversations/${enc(task.conversationId)}/messages`, json("POST", {
-                        id: stableId(`continue:${task.entry.id}`, task.runtime!.pause!.at || ""), text: "请按已批准的方案继续实施。", delivery: "ai" })), "已要求继续实施。").then(sent => { if (sent) conversation.refresh(); })}>继续实施</Button>
+                      <Button className="button secondary small" disabled={op.busy} onClick={() => void op.run(() => sendToAssistant(
+                        task.conversationId, stableId(`continue:${task.entry.id}`, task.runtime!.pause!.at || ""), "请按已批准的方案继续实施。"),
+                        "已要求继续实施。").then(() => conversation.refresh())}>继续实施</Button>
                     )}
                   </p>
                 )}
@@ -423,7 +505,7 @@ export function ProjectWorkspace({
                       </details>
                     )}
                     {pending && (
-                      <div className="task-plan-actions">
+                      <div className="task-plan-actions" role="group" aria-label={`处理方案 v${plan.version}`} tabIndex={-1}>
                         <Button
                           className="button primary"
                           disabled={op.busy}
@@ -432,7 +514,10 @@ export function ProjectWorkspace({
                           <Check size={15} />
                           批准这版方案
                         </Button>
-                        <Button disabled={op.busy} onClick={() => setRevising(true)}>要求修订</Button>
+                        <Button disabled={op.busy} onClick={() => {
+                          op.clear();
+                          setRevision({ entryId: task.entry.id, version: plan.version, reason: "", decided: false });
+                        }}>要求修订</Button>
                       </div>
                     )}
                   </details>
@@ -498,7 +583,7 @@ export function ProjectWorkspace({
             <p>
               {tasks.error
                 ? "任务状态暂不可读取。"
-                : !tasks.data
+                : !tasks.data || tasks.loading
                   ? "正在读取…"
                   : "此事项不存在或你已无权访问。"}
             </p>
@@ -521,7 +606,7 @@ export function ProjectWorkspace({
             const sent = await op.run(async () => {
               const shared = await request<Conversation>(`${base}/assistant`);
               const id = stableId(`relay:ask-assistant:${projectId}`, text);
-              await request(`/api/conversations/${enc(shared.id)}/messages`, json("POST", { id, text: `请看项目群里的这些消息：\n\n${text}`, delivery: "ai" }));
+              await sendToAssistant(shared.id, id, `请看项目群里的这些消息：\n\n${text}`);
               completeOperation(`relay:ask-assistant:${projectId}`, id);
               return true;
             });
@@ -569,8 +654,10 @@ export function ProjectWorkspace({
           members={members}
           source={sourceSelection}
           onClose={() => setCreate(false)}
-          onCreated={(id) => {
+          onCreated={(id, dispatchError) => {
             setCreate(false);
+            op.clear();
+            setDispatchFailure(dispatchError ? { id, reason: dispatchError } : undefined);
             tasks.refresh();
             onNavigate(id, "tasks");
           }}
@@ -609,26 +696,32 @@ export function ProjectWorkspace({
         />
       )}
       {revising && task?.runtime?.plan && (
-        <SettingsDialog title={`要求修订方案 v${task.runtime.plan.version}`} onClose={() => setRevising(false)} busy={op.busy}>
+        <SettingsDialog title={`要求修订方案 v${revision.version}`} onClose={() => setRevision(undefined)} busy={op.busy}>
           <form className="modal-form" onSubmit={async event => {
             event.preventDefault();
-            const reason = revision.trim();
+            const reason = revision.reason.trim();
             if (!reason) return;
-            // Record the decision, then tell the assistant what to change:
-            // a bare "rejected" leaves it guessing.
-            const decided = await mutate("approval", { version: task.runtime!.plan!.version, decision: "reject" }, "");
-            if (!decided) return;
-            const sent = await op.run(() => request(`/api/conversations/${enc(task.conversationId)}/messages`, json("POST", {
-              id: stableId(`revise:${task.entry.id}:${task.runtime!.plan!.version}`, reason), text: `要求修订方案 v${task.runtime!.plan!.version}：${reason}`, delivery: "ai" })), "已要求修订，并把修改意见交给了助手。");
-            if (sent) { setRevising(false); setRevision(""); conversation.refresh(); }
+            // A saved decision and its explanation have separate receipts.
+            if (!revision.decided) {
+              const decided = await mutate("approval", { version: revision.version, decision: "reject" }, "");
+              if (!decided) return;
+              setRevision({ ...revision, decided: true });
+            }
+            const id = stableId(`revise:${task.entry.id}:${revision.version}`, reason);
+            const sent = await op.run(() => sendToAssistant(task.conversationId, id, `要求修订方案 v${revision.version}：${reason}`),
+              "已要求修订，并把修改意见交给了助手。");
+            conversation.refresh();
+            if (sent) setRevision(undefined);
           }}>
             <label>需要改什么
-              <textarea autoFocus required rows={5} value={revision} onChange={event => setRevision(event.target.value)} placeholder="例如：不要改数据库结构，只调整接口的返回格式" />
+              <textarea autoFocus required rows={5} value={revision.reason} readOnly={revision.decided || op.busy} onChange={event => setRevision({ ...revision, reason: event.target.value })} placeholder="例如：不要改数据库结构，只调整接口的返回格式" />
             </label>
             <div className="product-inline-actions">
-              <Button type="button" onClick={() => setRevising(false)}>取消</Button>
-              <Button type="submit" className="button primary" disabled={op.busy || !revision.trim()}>提交修改意见</Button>
+              <Button type="button" disabled={op.busy} onClick={() => setRevision(undefined)}>{revision.decided ? "关闭" : "取消"}</Button>
+              <Button type="submit" className="button primary" disabled={op.busy || !revision.reason.trim()}>{revision.decided ? "重试发送修改意见" : "提交修改意见"}</Button>
             </div>
+            <FeedbackPopover label="修订反馈" items={op.feedback ? [{ id: "revision", ...op.feedback,
+              message: (revision.decided ? "已记录修订决定。" : "") + op.feedback.message }] : []} />
           </form>
         </SettingsDialog>
       )}
@@ -677,21 +770,8 @@ export function ProjectWorkspace({
           </div>
         </SettingsDialog>
       )}
-      <FeedbackPopover
-        className="product-feedback"
-        label="项目反馈"
-        items={[
-          ...(op.feedback ? [{ id: "action", ...op.feedback }] : []),
-          ...[project.error, tasks.error, conversation.error]
-            .filter(Boolean)
-            .map((message, i) => ({
-              id: String(i),
-              message,
-              tone: "error" as const,
-            })),
-        ]}
-      />
     </section>
+    </ProjectWikiLinks>
   );
 }
 
@@ -739,7 +819,7 @@ function CreateTask({
   members: string[];
   source?: SelectedTaskMessages;
   onClose: () => void;
-  onCreated: (id: string) => void;
+  onCreated: (id: string, dispatchError?: string) => void;
   initial?: Schema["TaskEntry"];
 }) {
   const [title, setTitle] = useState(initial?.title || source?.preview[0]?.text.slice(0, 80) || ""),
@@ -774,15 +854,15 @@ function CreateTask({
             stableId(`relay:new-task:${projectId}`, JSON.stringify(body));
           void op
             .run(() =>
-              request<{ entry: { id: string } }>(
+              request<{ entry: { id: string }; dispatchError?: string }>(
                 `/api/projects/${enc(projectId)}/tasks${initial ? `/${enc(initial.id)}` : ""}`,
                 json(initial ? "PATCH" : "POST", { ...body, id }),
               ),
             )
             .then((v) => {
               if (v) {
-                completeOperation(`relay:new-task:${projectId}`);
-                onCreated(v.entry.id);
+                if (!initial) completeOperation(`relay:new-task:${projectId}`, id);
+                onCreated(v.entry.id, v.dispatchError);
               }
             });
         }}
@@ -808,22 +888,6 @@ function CreateTask({
             rows={4}
           />
         </label>
-        <div className="product-form-grid">
-          <label>
-            完成条件
-            <textarea
-              value={acceptance}
-              onChange={(e) => setAcceptance(e.target.value)}
-            />
-          </label>
-          <label>
-            约束
-            <textarea
-              value={constraints}
-              onChange={(e) => setConstraints(e.target.value)}
-            />
-          </label>
-        </div>
         {!initial && (
           <label>
             开始方式
@@ -837,10 +901,21 @@ function CreateTask({
             </Select>
           </label>
         )}
-        {!initial && <>
-          <ParticipantChoices members={members} value={participants} onChange={setParticipants} />
-          <label className="task-sync-choice"><input type="checkbox" checked={syncToGroup} onChange={event => setSyncToGroup(event.target.checked)} />同步到项目群</label>
-        </>}
+        <details className="task-create-options" open={!!initial}>
+          <DisclosureSummary>{initial ? "完成条件与约束" : "完成条件、约束、参与人员与群同步"}</DisclosureSummary>
+          <div className="product-form-grid">
+            <label>完成条件
+              <textarea value={acceptance} onChange={(e) => setAcceptance(e.target.value)} />
+            </label>
+            <label>约束
+              <textarea value={constraints} onChange={(e) => setConstraints(e.target.value)} />
+            </label>
+          </div>
+          {!initial && <>
+            <ParticipantChoices members={members} value={participants} onChange={setParticipants} />
+            <label className="task-sync-choice"><input type="checkbox" checked={syncToGroup} onChange={event => setSyncToGroup(event.target.checked)} />同步到项目群</label>
+          </>}
+        </details>
         <p>
           {initial
             ? "修改事项资料不会替换已冻结的交办内容或已批准方案；实施变更请在讨论中说明。"
@@ -868,19 +943,32 @@ function CreateTask({
 }
 // The top of a task's main column: what it waits for, then the plan, the
 // questions and the result. The discussion follows below it.
-function TaskWork({ task, children }: { task: ProductTask; children: ReactNode }) {
+function TaskWork({ task, children, discussionRequest, onHandled }: {
+  task: ProductTask; children: ReactNode; discussionRequest: number; onHandled: () => void;
+}) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!discussionRequest) return;
+    const target = card.current?.querySelector<HTMLElement>(".task-plan-actions, .product-question");
+    if (target) {
+      const plan = target.closest("details");
+      if (plan) plan.open = true;
+      // Focus the region, never the approve button itself.
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    }
+    onHandled();
+  }, [discussionRequest]);
   const t = task.runtime;
   const waitingPlan = !!t && !t.ended && !!t.plan && !t.plan.approval && t.planDecision?.decision !== "reject";
   const waitingAnswer = !!t && !t.ended && !!t.questions?.some(q => !q.answer);
   const state = waitingPlan || waitingAnswer ? "needs-you" : t?.ended ? (t.ended.outcome === "completed" ? "done" : "ended") : t ? "working" : "draft";
+  const stage = taskStage(task);
   const line = waitingPlan ? "等你批准方案" : waitingAnswer ? "等你回答问题"
-    : !t ? (task.entry.start ? "已交给项目助手，正在出方案" : "还在讨论，没有交给 AI")
-    : t.ended ? taskStage(task)
-    : t.pause ? taskStage(task)
-    : !t.plan ? "任务助手正在调查，准备方案"
-    : t.report?.state === "blocked" ? "任务受阻，需要处理" : "正在按批准的方案实施";
+    : stage === "调查与规划" ? "任务助手正在调查，准备方案"
+    : stage === "进行中" ? "正在按批准的方案实施" : stage;
   return (
-    <section className="task-work" data-state={state} aria-label="任务进展">
+    <section ref={card} className="task-work" data-state={state} aria-label="任务进展">
       <p className="task-work-state"><span aria-hidden="true" />{line}</p>
       {children}
     </section>
@@ -900,6 +988,8 @@ function Question({
   return (
     <form
       className="product-question"
+      tabIndex={-1}
+      aria-label="需要你的回答"
       onSubmit={(e) => {
         e.preventDefault();
         void submit(text).then((v) => {
@@ -1060,6 +1150,7 @@ function ProjectSettings({
   return (
     <section className="product-section">
       <ProjectNodes key={project.id} projectId={project.id} nodes={nodeDirectory.data?.nodes} error={nodeDirectory.error} onRefresh={nodeDirectory.refresh} />
+      <ProjectGroupBinding key={`group:${project.id}`} projectId={project.id} projectName={project.name} platformOwner={platformOwner} />
       <div className="product-settings-grid">
         <form
           className="product-form"
@@ -1387,23 +1478,16 @@ function ProjectSettings({
   );
 }
 
+type RuntimeModel = { provider: string; model: string; reasoningEffort?: string };
+type RuntimeDefaults = {
+  routerModel?: RuntimeModel | null;
+  workerModel?: RuntimeModel | null;
+  github?: { repository: string; cli: string } | null;
+};
+
 function RuntimeSettings({ projectId }: { projectId: string }) {
   const base = `/api/superagent/projects/${enc(projectId)}`,
-    resource = useResource<{
-      project: {
-        routerModel?: {
-          provider: string;
-          model: string;
-          reasoningEffort?: string;
-        };
-        workerModel?: {
-          provider: string;
-          model: string;
-          reasoningEffort?: string;
-        };
-        github?: { repository: string; cli: string };
-      };
-    }>(base),
+    resource = useResource<{ project: RuntimeDefaults }>(base),
     models = useResource<{
       catalog: {
         groups: {
@@ -1417,111 +1501,76 @@ function RuntimeSettings({ projectId }: { projectId: string }) {
         }[];
       };
     }>("/api/superagent/models");
-  const [router, setRouter] = useState(""),
-    [worker, setWorker] = useState(""),
-    [repo, setRepo] = useState(""),
-    [cli, setCli] = useState("");
-  const [routerEffort, setRouterEffort] = useState(""),
-    [workerEffort, setWorkerEffort] = useState("");
+  // Project events can refresh the snapshot while the owner is editing.
+  // Keep only changed settings locally and send only those keys to Relay.
+  const [draft, setDraft] = useState<RuntimeDefaults>({});
+  const [open, setOpen] = useState(false);
+  const { routerModel, workerModel, github } = { ...resource.data?.project, ...draft };
+  const setGitHub = (repository: string, cli: string) =>
+    setDraft({ ...draft, github: repository || cli ? { repository, cli } : null });
   const op = useOperation();
-  useEffect(() => {
-    const p = resource.data?.project;
-    if (p) {
-      setRouter(
-        p.routerModel ? `${p.routerModel.provider}/${p.routerModel.model}` : "",
-      );
-      setWorker(
-        p.workerModel ? `${p.workerModel.provider}/${p.workerModel.model}` : "",
-      );
-      setRepo(p.github?.repository || "");
-      setCli(p.github?.cli || "");
-      setRouterEffort(p.routerModel?.reasoningEffort || "");
-      setWorkerEffort(p.workerModel?.reasoningEffort || "");
-    }
-  }, [resource.data]);
-  const route = (value: string, effort: string) =>
-    value
-      ? {
-          provider: value.slice(0, value.indexOf("/")),
-          model: value.slice(value.indexOf("/") + 1),
-          ...(effort ? { reasoningEffort: effort } : {}),
-        }
-      : null;
+  const disabled = op.busy || !resource.data?.project || !!resource.error;
+  const modelChoice = (key: "routerModel" | "workerModel", label: string, current: RuntimeDefaults[typeof key]) => (
+    <ModelChoice
+      // A route absent from the catalogue adds its own option. Keep Radix's
+      // native form select from emitting an empty change during that update.
+      key={`${key}:${JSON.stringify(resource.data?.project?.[key])}`}
+      label={label}
+      value={current ? `${current.provider}/${current.model}` : ""}
+      groups={models.data?.catalog.groups || []}
+      onChange={value => setDraft({ ...draft, [key]: value ? {
+        provider: value.slice(0, value.indexOf("/")), model: value.slice(value.indexOf("/") + 1),
+      } : null })}
+      effort={current?.reasoningEffort || ""}
+      onEffort={effort => {
+        if (current) setDraft({ ...draft, [key]: { ...current, reasoningEffort: effort || undefined } });
+      }}
+    />
+  );
   return (
-    <details className="product-form">
+    <details className="product-form" onToggle={event => setOpen(event.currentTarget.open)}>
       <DisclosureSummary>模型与 GitHub 交付设置</DisclosureSummary>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!resource.data || resource.error) return;
+          if (disabled) return;
           void op
             .run(
-              () =>
-                request(
-                  base,
-                  json("PUT", {
-                    routerModel: route(router, routerEffort),
-                    workerModel: route(worker, workerEffort),
-                    github: repo || cli ? { repository: repo, cli } : null,
-                  }),
-                ),
+              () => request<{ project: RuntimeDefaults }>(base, json("PUT", draft)),
               "已保存项目运行设置。",
             )
             .then((v) => {
-              if (v) resource.refresh();
+              if (v?.project) {
+                resource.replace(v);
+                setDraft({});
+              }
             });
         }}
       >
-        <div className="product-form-grid">
-          <ModelChoice
-            label="项目助手"
-            value={router}
-            onChange={(v) => {
-              setRouter(v);
-              setRouterEffort("");
-            }}
-            groups={models.data?.catalog.groups || []}
-            effort={routerEffort}
-            onEffort={setRouterEffort}
-          />
-          <ModelChoice
-            label="任务助手"
-            value={worker}
-            onChange={(v) => {
-              setWorker(v);
-              setWorkerEffort("");
-            }}
-            groups={models.data?.catalog.groups || []}
-            effort={workerEffort}
-            onEffort={setWorkerEffort}
-          />
-        </div>
-        <label>
-          GitHub 仓库
-          <input
-            value={repo}
-            onChange={(e) => setRepo(e.target.value)}
-            placeholder="owner/repository"
-          />
-        </label>
-        <label>
-          执行节点的 GitHub CLI
-          <input
-            value={cli}
-            onChange={(e) => setCli(e.target.value)}
-            placeholder="/usr/bin/gh"
-          />
-        </label>
+        <fieldset disabled={disabled}>
+          <div className="product-form-grid">
+            {modelChoice("routerModel", "项目助手", routerModel)}
+            {modelChoice("workerModel", "任务助手", workerModel)}
+          </div>
+          <label>
+            GitHub 仓库
+            <input value={github?.repository || ""} onChange={e => setGitHub(e.target.value, github?.cli || "")} placeholder="owner/repository" />
+          </label>
+          <label>
+            执行节点的 GitHub CLI
+            <input value={github?.cli || ""} onChange={e => setGitHub(github?.repository || "", e.target.value)} placeholder="/usr/bin/gh" />
+          </label>
+        </fieldset>
         <div className="product-inline-actions">
           <Button
             type="submit"
-            disabled={op.busy || !resource.data || !!resource.error}
+            disabled={disabled}
           >
             保存运行设置
           </Button>
           <Button
             type="button"
-            disabled={op.busy}
+            disabled={disabled}
             onClick={() =>
               void op.run(
                 () => request(base + "/github", json("POST")),
@@ -1534,12 +1583,12 @@ function RuntimeSettings({ projectId }: { projectId: string }) {
           <Button type="button" onClick={models.refresh}>
             刷新模型目录
           </Button>
-          <Button type="button" onClick={resource.refresh}>
+          <Button type="button" disabled={op.busy} onClick={resource.refresh}>
             重新读取运行配置
           </Button>
         </div>
       </form>
-      <FeedbackPopover
+      {open && <FeedbackPopover
         label="运行配置反馈"
         items={[
           ...(op.feedback ? [{ id: "save", ...op.feedback }] : []),
@@ -1547,7 +1596,7 @@ function RuntimeSettings({ projectId }: { projectId: string }) {
             ? [
                 {
                   id: "read",
-                  message: `运行配置尚未读取，不能保存空值覆盖。首次交办后再读取：${resource.error}`,
+                  message: `运行配置暂不可用，请重新读取。已有设置会保留。${resource.error}`,
                   tone: "error" as const,
                 },
               ]
@@ -1556,7 +1605,7 @@ function RuntimeSettings({ projectId }: { projectId: string }) {
             ? [{ id: "models", message: models.error, tone: "error" as const }]
             : []),
         ]}
-      />
+      />}
     </details>
   );
 }

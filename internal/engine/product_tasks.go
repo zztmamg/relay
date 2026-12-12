@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 
 	"relay/internal/model"
@@ -266,10 +267,53 @@ func (e *Engine) DispatchProductTask(ctx context.Context, actor model.Actor, pro
 	if err := e.RequireProjectAccess(actor, project); err != nil {
 		return model.SuperagentDraft{}, err
 	}
-	if err := e.EnsureProductRuntime(ctx, actor, project); err != nil {
-		return model.SuperagentDraft{}, err
+	err := e.EnsureProductRuntime(ctx, actor, project)
+	preflight := err != nil
+	if !preflight {
+		var sent model.SuperagentDraft
+		sent, err = e.startSuperagentDraft(ctx, actor, project, id, version, true)
+		if err == nil {
+			return sent, nil
+		}
 	}
-	return e.startSuperagentDraft(ctx, actor, project, id, version, true)
+
+	// Access, the version and the start receipt may all have changed during
+	// the socket call. Never replace a frozen input on an uncertain delivery.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	actor = e.canonicalActorLocked(actor)
+	if readyErr := e.productReadyLocked(); readyErr != nil {
+		return model.SuperagentDraft{}, readyErr
+	}
+	d := e.superagentDraftLocked(project, id)
+	if d == nil || !e.canAccessProjectLocked(actor, project) {
+		return model.SuperagentDraft{}, ErrNotFound
+	}
+	if d.Version != version {
+		return model.SuperagentDraft{}, ErrConflict
+	}
+	if d.TicketID != "" || d.Start != nil && d.Start.AcceptedAt != nil {
+		return copySuperagentDraft(*d), nil
+	}
+	var remote *superagent.Error
+	withdrawing := errors.As(err, &remote) && remote.Status == http.StatusConflict && remote.Code == "node_share_withdrawing"
+	if preflight && d.Start == nil || withdrawing {
+		message := "项目助手暂时无法接手，请检查运行服务后在本任务重新交办。"
+		if withdrawing {
+			message = "节点共享正在退出，无法接手新工作。请确认共享状态后在原任务重试。"
+		} else if !filepath.IsAbs(e.projectLocked(project).Path) {
+			message = "项目缺少有效工作目录，请在项目设置中补齐后重新交办。"
+		} else if remote != nil && remote.Code == "node_unconfigured" {
+			message = "项目节点尚未接入执行环境，请完成接入后重新交办。"
+		}
+		if d.StartFailure != message {
+			d.StartFailure, d.UpdatedAt = message, now()
+			if saveErr := e.productCommitLocked(ctx, actor, project, "task_dispatch_failed", id); saveErr != nil {
+				return model.SuperagentDraft{}, saveErr
+			}
+		}
+	}
+	return copySuperagentDraft(*d), err
 }
 
 func (e *Engine) DiscussionDispatchAnchor(actor model.Actor, project, task string) (string, error) {

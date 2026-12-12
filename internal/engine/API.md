@@ -14,7 +14,9 @@ Go 保留身份、项目、节点、配置、批准、Wiki 和资源接口；Sup
 
 节点管理：普通用户管理本人节点，管理员管理全部节点；新增、编辑、改名和删除均从认证身份核对权限，不接受浏览器指定新归属。`POST /api/connections/node/delete {id}` 移除登记、接入码与受管连接，并通过私有 `DELETE /v1/nodes/{id}` 注销 preset。控制主机不可删除，仍关联项目或共享未收尾时拒绝；不访问目标机器、不删除机器文件。普通用户使用安装命令接入，SSH 地址／控制端私钥关联由命令维护，连接表单这两项只读。`GET /api/connections` 只返回本人或已共享项目可见节点（管理员全部），包含 owner_id、can_manage 与控制主机的可见／可管理标记；共享用户不获得控制端私钥路径。私有 `/v1/access` 的 nodeOwners 提供运行时相同的管理鉴权。
 
-项目节点：`GET /api/projects/{id}/nodes` 返回默认节点、该项目已共享节点及本人可添加节点，不返回 SSH 私钥或其他人的未共享机器；ready 仅表示接入完成，不探测实时在线。项目设置据此通过既有 `/api/nodes/{nodeId}/shares/{projectId}` 添加多台节点、撤回共享，仍按节点所有权及版本校验，未接入完成的节点不能新增共享；不改项目默认执行位置。
+项目节点：`GET /api/projects/{id}/nodes` 返回默认节点、该项目已共享节点及本人可添加节点，不返回 SSH 私钥或其他人的未共享机器；`ready` 同时核对接入状态和正在运行的 DSH 注册信息。它不探测实时在线。`chatAllowed` 单独表示普通会话权限，发送时仍重新核验。项目设置据此通过既有 `/api/nodes/{nodeId}/shares/{projectId}` 添加多台节点、撤回共享，仍按节点所有权及版本校验，未接入完成的节点不能新增共享；不改项目默认执行位置。
+
+`GET /api/connections` 返回账号选定的 `work_node`、`work_node_ready`、`local_node_ready` 和可见节点的 `runtime_ready`。私有接口 `POST /v1/node-readiness` 只核对控制面提供的配置。项目成员不能借此看到其他节点的连接参数。
 
 ## 公共 HTTP 入口
 
@@ -35,6 +37,8 @@ Go 保留身份、项目、节点、配置、批准、Wiki 和资源接口；Sup
 | `GET/POST /api/projects`、`GET/PATCH P`、`GET/PUT P/resources` | 逻辑项目及资源引用；创建目前沿平台 owner 权限，保存不调用模型 |
 | `GET/PUT/POST P/members`、`PATCH/DELETE P/members/{actorId}` | 成员及 owner/admin/member 角色，按 `expectedVersion` 修改；所有者须先转交才能离开 |
 | `POST P/leave`、`GET P/group` | 立即退出成员可见范围／读取项目群讨论入口 |
+| `GET/POST /api/connections/dingtalk/project-group?project_id=` | 平台所有者须有项目访问权。绑定时核对企业、用户和机器人群成员身份，解绑时提供原群标识和绑定时间。原命令不接受浏览器自行声明的核验结果 |
+| `GET /api/superagent/projects/{projectId}` | 首次读取运行设置时按需准备绑定，无须先打开项目助手，不触发对话 |
 | `GET/POST P/tasks`、`GET/PATCH T`、`POST T/dispatch` | discussion 先存讨论，planning 直接交办；显式 dispatch 冻结完整讨论来源，仍需方案批准 |
 | `POST T/approval`、`POST T/questions/{questionId}`、`POST T/pause`、`POST T/stop` | 沿原 Ticket 的具体批准、回答、暂停、终止；不新增任务引擎 |
 | `GET T/files`、`GET T/changes`、`PUT/DELETE T/follow` | 绑定任务的文件／差异与本人关注 |
@@ -42,6 +46,8 @@ Go 保留身份、项目、节点、配置、批准、Wiki 和资源接口；Sup
 | `GET W/memory`、`POST W/memory/operations`、`GET W/history/search` | 同空间 Hermes 文件记忆与历史检索，空间之间隔离 |
 | `GET /api/nodes/{nodeId}/shares`、`PUT .../shares/{projectId}`、`POST .../shares/{projectId}/withdraw` | 节点所有者共享、收尾退出与原操作重试 |
 | `GET /api/inbox`、`POST /api/inbox/read` | 人类提醒、关注任务的方案／问题／结果；已读不代表已处理 |
+
+创建或编辑并交办时，若保存成功但交办失败或回执未知，返回 HTTP 202 及 `entry`、`conversationId`、`dispatchError`。明确拒绝保留原因。若已有冻结的 `start`，由原发起人在原任务重试。已有 `acceptedAt` 仅表示项目助手已接手。
 
 普通 Chat 创建参数为 `{id,title,workspaceId?,context?}`，不支持共享 Chat。`context:{projectId?,nodeId?,directory?}` 记录起始工作环境。2026-11-13 已删除手动上下文 PATCH 接口和 `pendingContext` 产品字段；旧路径返回 404。后续由 Agent 使用 DSH 原生目录工具、明确路径和 Bash SSH，保留原 Session，无须用户更换默认环境或预登记 SSH 目标。
 
@@ -82,8 +88,8 @@ Go 保留身份、项目、节点、配置、批准、Wiki 和资源接口；Sup
 | 方法与路径 | 参数及结果 |
 |---|---|
 | `GET K`、`PUT K/config` | Wiki 是否启用、节点与目录、`canManage`；配置 `{enabled,nodeId,directory}`，节点须为项目已使用的节点，控制主机仅所有者可选 |
-| `GET K/pages`、`GET K/page?path=` | 页面列表与单页全文（超过 2 MiB 时 `truncated`）；读取列表时先把目录中未提交的外部修改记入历史 |
-| `GET K/search?query=&limit=` | 不区分大小写的子串匹配，按命中词数排序，返回页面路径和最佳匹配行 |
+| `GET K/pages`、`GET K/page?path=` | 页面列表与单页全文（超过 2 MiB 时 `truncated`）；默认仅记录可见且未暂存的 Markdown 页面改动。`?preview=true` 只读列出可核对的页面 |
+| `GET K/search?query=&limit=` | 支持中文问句和英文标识符，按相关性返回路径、摘要和匹配行 |
 | `GET K/history?path=&limit=`、`GET K/change?commit=` | 修改记录（git 提交）与单次修改的差异文本 |
 | `POST K/revert` | `{commit}`；项目所有者或管理员撤销一次修改，撤销本身是新的修改 |
 | `POST K/notes` | `{conversationId,seq}`；本人把私人会话中的一条消息保存到 Wiki 的 `inbox/`，正文由服务端读取 |

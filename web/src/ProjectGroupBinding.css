@@ -1,0 +1,20 @@
+.project-group-binding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.project-group-binding.product-form h3 { margin: 0 0 6px; }
+.project-group-binding > div > p {
+  margin: 0;
+  font-size: var(--font-13);
+  color: var(--muted-strong);
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-group-binding > button { width: 106px; }
+.project-group-binding .connection-fields { gap: 14px; overflow-wrap: anywhere; }
+.project-group-binding .connection-fields p { margin: 0; line-height: 1.65; font-size: var(--font-14); }
+.project-group-binding .connection-fields label { margin: 0; min-width: 0; }

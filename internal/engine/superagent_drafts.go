@@ -219,6 +219,15 @@ func (e *Engine) startSuperagentDraft(ctx context.Context, actor model.Actor, pr
 		e.mu.Unlock()
 		return model.SuperagentDraft{}, fmt.Errorf("%w: 任务服务尚未连接，事项已保存，稍后可再交办", ErrUnavailable)
 	}
+	if d.Start != nil && d.StartFailure != "" {
+		// Retrying a previously refused input makes the outcome pending again.
+		// Keep the frozen identifier if the new response is lost.
+		d.StartFailure = ""
+		if err := e.productCommitLocked(ctx, actor, project, "task_dispatch_retried", id); err != nil {
+			e.mu.Unlock()
+			return model.SuperagentDraft{}, err
+		}
+	}
 	if d.Start == nil {
 		source := "web"
 		if actor.Channel == "dingtalk" {
@@ -272,6 +281,7 @@ func (e *Engine) startSuperagentDraft(ctx context.Context, actor model.Actor, pr
 	}
 	if d.Start.AcceptedAt == nil {
 		at := now()
+		d.StartFailure = ""
 		d.Start.AcceptedAt, d.Start.Receipt = &at, append(json.RawMessage(nil), receipt...)
 		err = e.commitEventLocked(ctx, &model.Event{ID: newID("evt"), ProjectID: project, Type: "superagent_draft_received", Text: "项目助手已接手", CreatedAt: at, Detail: map[string]any{"draft_id": id, "version": version, "input_id": d.Start.InputID, "trigger_id": response.ID}})
 	}

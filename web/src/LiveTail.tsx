@@ -4,7 +4,7 @@ import { AlertTriangle, Loader2, RefreshCw, X } from 'lucide-react'
 import { Button } from './ui/Button'
 import { activeCompaction } from './compaction'
 import { toolActivitySummary } from './AgentActivity'
-import type { Session } from './live-conversation'
+import { latestTurn, type Session } from './live-conversation'
 import type { EndedReason, StreamLink, StreamState } from './useSessionStream'
 
 type Event = Session['events'][number]
@@ -29,23 +29,7 @@ function formatTime(ms: number) {
   })
 }
 
-function findLatestOpenTurnStart(events: Event[]) {
-  const lastEndSeq =
-    findLast(events, (event) => event.type === 'turn/end')?.seq ?? -1
-  const lastSeedSeq =
-    findLast(events, (event) => event.type === 'session/end-seed')?.seq ?? -1
-  const boundary = Math.max(lastEndSeq, lastSeedSeq)
-  return findLast(
-    events,
-    (event) => event.type === 'turn/start' && event.seq > boundary,
-  )
-}
-
-function findLatestOpenTool(events: Event[]) {
-  const turnStartSeq = findLatestOpenTurnStart(events)?.seq ?? -1
-  const lastEndSeq =
-    findLast(events, (event) => event.type === 'turn/end')?.seq ?? -1
-  const boundary = Math.max(turnStartSeq - 1, lastEndSeq)
+function findLatestOpenTool(events: Event[], boundary: number) {
   const settled = new Set(
     events
       .filter(
@@ -101,7 +85,8 @@ export function LiveTail({
   const [announcement, setAnnouncement] = useState('')
   const previousPhaseRef = useRef<string>('')
 
-  const activeTurnStart = running ? findLatestOpenTurnStart(events) : undefined
+  const turn = latestTurn(events)
+  const activeTurnStart = running && turn?.type === 'turn/start' ? turn : undefined
   const activeTurnMs = activeTurnStart
     ? activeTurnStart.time < 1e12
       ? activeTurnStart.time * 1000
@@ -111,7 +96,7 @@ export function LiveTail({
   useEffect(() => {
     if (link === 'retrying' && hasActiveWork) {
       disconnectedSinceRef.current ??= Date.now()
-    } else if (link === 'live') {
+    } else {
       disconnectedSinceRef.current = undefined
       setDismissedDisconnectAt(undefined)
     }
@@ -147,12 +132,15 @@ export function LiveTail({
 
   const offlineNotice = link !== 'ended' && offline && hasActiveWork
   const endedNotice = link === 'ended'
+  const reconnecting = link === 'retrying' && hasActiveWork
 
   const progressAnchor = lastFrameAt ?? mountedAtRef.current
   const hhmm = formatTime(progressAnchor)
 
   let activityText = ''
-  if (running || stopping) {
+  if (reconnecting) {
+    activityText = '正在重新连接，进度待确认'
+  } else if (running || stopping) {
     const compaction = activeCompaction(events)
     const retryBoundary = activeTurnStart?.seq ?? -1
     const lastRetrySignal = findLast(
@@ -163,7 +151,7 @@ export function LiveTail({
           event.type,
         ),
     )
-    const openTool = findLatestOpenTool(events)
+    const openTool = findLatestOpenTool(events, turn?.seq ?? -1)
     const streamingText = live?.content?.some(
       (block) => block.type === 'text' && block.text,
     )
@@ -207,28 +195,26 @@ export function LiveTail({
   }
 
   useEffect(() => {
-    const lastEnd = findLast(events, (e) => e.type === 'turn/end')
+    // Losing the running flag alone never proves success. Only announce a
+    // newly observed end, and never reuse an older turn's outcome.
     const currentPhase = endedNotice || offlineNotice || staleNotice
       ? 'interrupted'
-      : running
-        ? 'running'
-        : lastEnd?.data?.reason === 'aborted'
-          ? `aborted:${lastEnd.seq}`
-          : lastEnd?.data?.reason === 'error'
-            ? `error:${lastEnd.seq}`
-            : previousPhaseRef.current === 'running'
-              ? 'completed'
-              : 'idle'
-    if (previousPhaseRef.current && currentPhase !== previousPhaseRef.current) {
+      : reconnecting ? 'reconnecting'
+      : running ? 'running'
+      : turn?.type === 'turn/end' ? `${turn.data.reason}:${turn.seq}`
+      : 'idle'
+    const previous = previousPhaseRef.current
+    if (previous && currentPhase !== previous) {
       if (currentPhase === 'running') setAnnouncement('开始工作')
-      else if (currentPhase === 'completed') setAnnouncement('已完成')
-      else if (currentPhase.startsWith('aborted:')) setAnnouncement('已停止')
-      else if (currentPhase.startsWith('error:'))
-        setAnnouncement('这一轮没有完成')
       else if (currentPhase === 'interrupted') setAnnouncement('实时更新已中断')
+      else if (currentPhase === 'reconnecting') setAnnouncement('正在重新连接，进度待确认')
+      else if (previous !== 'idle' && currentPhase.startsWith('completed:')) setAnnouncement('已完成')
+      else if (previous !== 'idle' && currentPhase.startsWith('aborted:')) setAnnouncement('已停止')
+      else if (previous !== 'idle' && currentPhase.startsWith('error:')) setAnnouncement('这一轮没有完成')
+      else setAnnouncement('')
     }
     previousPhaseRef.current = currentPhase
-  }, [running, endedNotice, offlineNotice, staleNotice, events])
+  }, [running, endedNotice, offlineNotice, staleNotice, reconnecting, turn])
 
   const showWarning = endedNotice || offlineNotice || staleNotice
   const showActivity = !showWarning && Boolean(activityText)

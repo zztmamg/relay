@@ -56,3 +56,5 @@
 /* The project page floats its status notice in the top-right corner; keep the
    Wiki's own controls clear of it. */
 .product-project .wiki-head { padding-right:40px; }
+.wiki-markdown [data-wiki-hit] { background:var(--green-soft, #e9f3e7); outline:2px solid var(--green-dark, #345447); outline-offset:3px; border-radius:3px; }
+.wiki-source small, .wiki-locator { color:var(--muted-strong); overflow-wrap:anywhere; }

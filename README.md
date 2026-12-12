@@ -12,6 +12,13 @@ Relay 是面向可信团队的自托管 AI 协作工作台。个人助手管理�
 
 需要访问额外远程节点时，可以先向交办人提交私人申请，得到同意后再发到项目群。**目前只记录审批，尚未接入短期 SSH 证书签发和受管连接。** 详情见[交办设计](docs/spec/delegation.md)与[当前实现和限制](docs/implementation/delegation.md)。
 
+### 第一次使用
+
+- 个人助手使用账号里选定的自有节点。成员没有自有节点时，可以先进入已加入的项目。普通会话也可以选择项目允许直接使用的共享节点。
+- 新建项目后可直接打开项目设置选模型。新建事项默认先讨论。立即交办后若只保存了事项，可打开原事项重试。方案仍需人工批准。
+- 项目回答中的 Wiki 引用可以打开当前页面。请使用独立目录，自动记录仅覆盖可见、未暂存的 Markdown 页面。远端 Wiki 需要配套更新 `relay-node`。
+- 平台所有者可在项目设置核验并绑定已有钉钉群。群管理需要在运行 Relay 的电脑上通过本机地址完成 DWS 授权。
+
 ## 组件
 
 | 目录 | 职责 |
@@ -63,6 +70,14 @@ go test ./...
 (cd api && npm run check && npm test)
 (cd runtime && npm run typecheck && npm test)
 (cd web && npm run build && node --test test/conversation-redesign.test.mjs && npm run test:compaction && npm run test:node-access)
+```
+
+运行下列回归前需先构建运行时。联调使用本地 DSH 和脚本化模型，钉钉测试使用模拟接口。
+
+```sh
+(cd api && npm run test:runtime)
+RELAY_DSH_INTEGRATION=1 go test -count=1 ./internal/httpapi -run 'TestSuperagent(ProjectFirstOpen|ProjectMCP)Integration'
+(cd web && npm run test:workspace && npm run test:onboarding && npm run test:task-workflow && npm run test:conversation-recovery && npm run test:project-group && npm run test:wiki)
 ```
 
 需要真实浏览器的检查可通过 `RELAY_BROWSER_PATH` 指定浏览器。运行外部模型、节点或线上实例的检查前，请先确认目标及授权范围。

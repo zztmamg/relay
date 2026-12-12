@@ -6,13 +6,14 @@ import (
 )
 
 type projectNodeView struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	Primary    bool             `json:"primary"`
-	Owned      bool             `json:"owned"`
-	Manageable bool             `json:"manageable"`
-	Ready      bool             `json:"ready"`
-	Share      *model.NodeShare `json:"share,omitempty"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Primary     bool             `json:"primary"`
+	Owned       bool             `json:"owned"`
+	Manageable  bool             `json:"manageable"`
+	Ready       bool             `json:"ready"`
+	ChatAllowed bool             `json:"chatAllowed"`
+	Share       *model.NodeShare `json:"share,omitempty"`
 }
 
 // Project membership grants visibility of its shared nodes, not the private
@@ -55,16 +56,28 @@ func (s *Server) productProjectNodes(w http.ResponseWriter, r *http.Request, act
 			return
 		}
 		row := projectNodeView{ID: nodeID, Name: name, Owned: owned, Manageable: manage, Primary: isPrimary, Ready: ready}
+		// resolveChatContext imports a legacy primary binding only when a
+		// chat is created. A read must not create or reactivate a share.
+		row.ChatAllowed = owned || nodeID == "local" && actor.IsOwner()
+		if !owned && nodeID != "local" && owner != "" && projectReferencesNode(project, nodeID) {
+			row.ChatAllowed = !shared && isPrimary || shared && share.State == "active" && !share.RequireApproval
+		}
 		if shared {
 			row.Share = &share
 		}
 		nodes = append(nodes, row)
 		seen[nodeID] = true
 	}
-	appendNode("local", s.cfg.Connections.LocalNodeName(), s.nodeAccess(actor).DefaultOwnerID, true)
-	for _, node := range s.cfg.Connections.Nodes() {
-		owner := s.nodeAccess(actor).Owner(node)
-		appendNode(node.ID, node.DisplayName(), owner, node.SetupState == "" || node.SetupState == "ready")
+	configured, _ := s.visibleNodes(actor)
+	ready := s.registeredNodes(r.Context(), actor, configured)
+	access := s.nodeAccess(actor)
+	localName := "控制主机"
+	if access.Admin {
+		localName = s.cfg.Connections.LocalNodeName()
+	}
+	appendNode("local", localName, access.DefaultOwnerID, ready["local"])
+	for _, node := range configured {
+		appendNode(node.ID, nodeDisplayName(node, access.CanManage(node)), access.Owner(node), ready[node.ID])
 	}
 	for nodeID, share := range shares {
 		if !seen[nodeID] && share.State != "withdrawn" {

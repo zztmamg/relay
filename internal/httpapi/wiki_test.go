@@ -73,6 +73,12 @@ func TestWikiPagesHistoryAndUndo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "deploy.md"), []byte("# 部署\n\n生产用 systemd 管理。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if code, out := call("m", "GET", "/api/projects/p/wiki/pages?preview=true", ""); code != 200 || len(out["pages"].([]any)) != 3 {
+		t.Fatal("preview", code, out)
+	}
+	if code, _ := call("m", "GET", "/api/projects/other/wiki/pages?preview=true", ""); code != 404 {
+		t.Fatal("outsider previewed pages", code)
+	}
 	code, out := call("m", "GET", "/api/projects/p/wiki/pages", "")
 	if code != 200 || len(out["pages"].([]any)) != 3 {
 		t.Fatal(code, out)

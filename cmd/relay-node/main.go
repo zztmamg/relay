@@ -71,7 +71,7 @@ func main() {
 		_, sandboxErr := exec.LookPath("bwrap")
 		i := execnode.Info{WikiProtocol: wikifs.Protocol, WriteScopes: true, Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Status: "online", User: name, CPUs: runtime.NumCPU(), Git: gitErr == nil, Sandbox: sandboxErr == nil, ObservedAt: time.Now().UTC()}
 		write(execnode.Packet{Kind: "info", Info: &i})
-	case "wiki":
+	case "wiki", execnode.WikiMarkdownRPC:
 		if first.Wiki == nil {
 			write(execnode.Packet{Error: "missing wiki operation"})
 			return

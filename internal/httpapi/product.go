@@ -674,6 +674,14 @@ func (s *Server) productTasks(w http.ResponseWriter, r *http.Request, actor mode
 		c, err := s.e.EnsureDiscussion(r.Context(), actor, project, d.ID)
 		if err == nil && (in.Dispatch || in.StartMode == "planning") {
 			d, err = s.e.DispatchProductTask(r.Context(), actor, project, d.ID, d.Version)
+			if err != nil && d.ID != "" {
+				message := d.StartFailure
+				if message == "" {
+					message = "尚未确认项目助手是否接手，请在原任务核对或重试交办。"
+				}
+				writeJSON(w, http.StatusAccepted, map[string]any{"entry": d, "conversationId": c.ID, "dispatchError": message})
+				return
+			}
 		}
 		s.productResult(w, map[string]any{"entry": d, "conversationId": c.ID}, err)
 		return

@@ -80,20 +80,32 @@ func memberUserOpenID(ctx context.Context, run Runner, profile, user string) (st
 	return openID, nil
 }
 
+// Only top-level IDs on actual member records prove group membership.
+// Embedded metadata (for example, the person who invited a member) cannot.
+func hasMember(bucket any, key, value string) bool {
+	rows, _ := bucket.([]any)
+	for _, row := range rows {
+		if member, ok := row.(map[string]any); ok && value != "" && member[key] == value {
+			return true
+		}
+	}
+	return false
+}
+
 // VerifyGroup confirms the initiating user and optional application bot in one existing group.
 func VerifyGroup(ctx context.Context, run Runner, c localconfig.DingTalk, conversation, user string, requireBot bool) error {
 	members, err := readGroupMembers(ctx, run, c.DWSProfile, conversation)
 	if err != nil {
 		return err
 	}
-	if requireBot && !containsValue(members["bots"], "robotCode", c.ClientID) {
+	if requireBot && !hasMember(members["bots"], "robotCode", c.ClientID) {
 		return errors.New("群中尚未确认当前应用机器人，保留已有群等待核对")
 	}
 	openID, err := memberUserOpenID(ctx, run, c.DWSProfile, user)
 	if err != nil {
 		return err
 	}
-	if !containsValue(members["users"], "openDingtalkId", openID) {
+	if !hasMember(members["users"], "openDingtalkId", openID) {
 		return errors.New("群中尚未确认原发起用户，不能接续")
 	}
 	return nil

@@ -189,13 +189,14 @@ func (s *Server) productConversationSession(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		var fork struct {
+			NodeID    string `json:"nodeId"`
 			SessionID string `json:"sessionId"`
 		}
 		if json.Unmarshal(raw, &fork) != nil || fork.SessionID == "" {
 			s.productResult(w, nil, engine.ErrUnavailable)
 			return
 		}
-		v, err := s.e.RegisterChatFork(r.Context(), actor, c.ID, id, fork.SessionID)
+		v, err := s.e.RegisterChatFork(r.Context(), actor, c.ID, id, fork.SessionID, fork.NodeID)
 		s.productResult(w, v, err)
 		return
 	}
@@ -300,6 +301,18 @@ func (s *Server) productHistory(w http.ResponseWriter, r *http.Request, actor mo
 	s.productResult(w, v, err)
 }
 
+func projectReferencesNode(project model.Project, node string) bool {
+	if project.NodeID == node {
+		return true
+	}
+	for _, resource := range project.Resources {
+		if resource.NodeID == node {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) resolveChatContext(r *http.Request, actor model.Actor, target *model.ChatContext) error {
 	var project model.Project
 	if target.ProjectID != "" {
@@ -341,11 +354,7 @@ func (s *Server) resolveChatContext(r *http.Request, actor model.Actor, target *
 	if project.ID == "" {
 		return engine.ErrForbidden
 	}
-	bound := project.NodeID == target.NodeID
-	for _, resource := range project.Resources {
-		bound = bound || resource.NodeID == target.NodeID
-	}
-	if !bound {
+	if !projectReferencesNode(project, target.NodeID) {
 		return engine.ErrForbidden
 	}
 	if err := s.importProjectShares(r, actor, project.ID); err != nil {

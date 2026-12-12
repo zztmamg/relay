@@ -39,7 +39,55 @@ async function eventually<T>(read: () => Promise<T>, accept: (value: T) => boole
   throw new Error(`Timed out: ${JSON.stringify(value)}`)
 }
 
-test('full DSH profile: approval, evidence, completion, continuation, stop and persistence', { timeout: 3_600_000 }, async () => {
+async function verifyBlockedRevision(socket: string, directory: string) {
+  const base = '/v1/projects/revision'
+  assert.equal((await http(socket, 'PUT', base, {
+    id: 'revision', name: 'Revision', directory: join(directory, 'revision'), nodeId: 'local', ownerId: 'owner', members: [],
+    routerModel: { provider: 'relay-test', model: 'router-test' }, workerModel: { provider: 'relay-test', model: 'worker-test' },
+  })).status, 200)
+  assert.equal((await http(socket, 'POST', base + '/inputs', {
+    id: 'revise', threadId: 'revision-thread', text: 'BLOCKED_REVISION 等待审核，拒绝后在原任务修订。', explicit: true,
+  })).status, 202)
+  const tasks = async () => (await http(socket, 'GET', base + '/tasks')).body.tasks
+  const [ticket] = await eventually(tasks, rows => rows?.[0]?.plan?.version === 1 && rows[0].report?.state === 'blocked')
+  const artifact = join(ticket.execution.directory, 'approved.txt')
+  const events = async (): Promise<any[]> => (await http(socket, 'GET', base + '/sessions/' + ticket.sessionId + '?limit=200')).body.events
+  const waiting = (version: number) => eventually(events, rows => rows.at(-1)?.type === 'turn/end' &&
+    rows.some(event => event.type === 'tool/result' && event.data.callId === 'wait-' + version && !event.data.isError))
+  const decide = (version: number, decision: string, approvalId: string) =>
+    http(socket, 'POST', base + '/tasks/' + ticket.id + '/approval', { version, decision, approvalId, actorId: 'owner' })
+
+  await waiting(1)
+  await assert.rejects(access(artifact), { code: 'ENOENT' })
+  const rejected = await decide(1, 'reject', 'reject-first')
+  assert.equal(rejected.status, 200)
+  assert.equal(rejected.body.reused, false)
+  const revised = await waiting(2)
+  const [second] = await tasks()
+  assert.equal(second.id, ticket.id)
+  assert.equal(second.plan.version, 2)
+  assert.equal(second.plan.approval, undefined)
+  assert.equal(second.report.state, 'blocked')
+  assert.equal(revised.filter(event => event.type === 'user/message' && JSON.stringify(event.data).includes('人工拒绝了方案版本 1')).length, 1)
+  assert.equal((await decide(1, 'reject', 'reject-first')).status, 409)
+  assert.equal((await decide(1, 'approve', 'stale')).status, 409)
+  assert.deepEqual(await events(), revised, 'stale decisions must not wake the revised plan')
+  await assert.rejects(access(artifact), { code: 'ENOENT' })
+
+  const approvals = await Promise.all([decide(2, 'approve', 'approve-second'), decide(2, 'approve', 'approve-second')])
+  assert.deepEqual(approvals.map(result => result.status), [200, 200])
+  assert.deepEqual(approvals.map(result => result.body.reused).sort(), [false, true])
+  const completed = await eventually(tasks, rows => rows?.[0]?.ended?.outcome === 'completed')
+  assert.equal(completed.length, 1)
+  assert.equal(completed[0].sessionId, ticket.sessionId)
+  assert.equal(completed[0].completion.planVersion, 2)
+  const history = await events()
+  assert.equal(history.filter(event => event.type === 'user/message' && JSON.stringify(event.data).includes('Relay 平台已记录人工批准')).length, 1)
+  assert.equal(history.filter(event => event.type === 'tool/call' && event.data.name === 'bash').length, 1)
+  assert.equal(await readFile(artifact, 'utf8'), 'approved\n')
+}
+
+test('full DSH profile: approval, evidence, completion, continuation, stop and persistence', { timeout: 3_600_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'relay-dsh-'))
   const host = process.env.RELAY_DSH_TEST_SSH
   const remoteRoot = process.env.RELAY_DSH_TEST_REMOTE_ROOT
@@ -106,6 +154,8 @@ test('full DSH profile: approval, evidence, completion, continuation, stop and p
     }
     assert.equal((await http(socket, 'GET', '/v1/projects/alpha/tasks', undefined, 'outsider')).status, 404)
     if (!host) {
+      await t.test('blocked rejection revises the same task, stale decisions do nothing, duplicate approval executes once',
+        () => verifyBlockedRevision(socket, directory))
       assert.equal((await http(socket, 'POST', '/v1/wss/inputs', { id: 'identity-colon', source: 'im', text: 'IM namespace identity' }, 'dingtalk:member')).status, 202)
       const privateSession = await eventually(() => http(socket, 'GET', '/v1/wss', undefined, 'dingtalk:member'), value => value.body.events?.some((event: any) => event.type === 'assistant/message'))
       const message = privateSession.body.events.find((event: any) => event.type === 'user/message' && JSON.stringify(event).includes('IM namespace identity'))

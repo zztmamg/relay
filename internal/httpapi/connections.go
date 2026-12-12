@@ -26,6 +26,10 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 		writeError(w, 503, "connection management is not configured")
 		return
 	}
+	if r.URL.Path == "/api/connections/dingtalk/project-group" {
+		s.dingTalkProjectGroup(w, r, actor, dingtalkops.Run)
+		return
+	}
 	if r.URL.Path == "/api/connections/dingtalk/dws-auth" || r.URL.Path == "/api/connections/dingtalk/dws-auth/cancel" {
 		if !actor.IsOwner() {
 			writeError(w, 403, "owner required")
@@ -33,20 +37,21 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 		}
 		var job dingtalkops.AuthJob
 		var err error
+		host, _, splitErr := net.SplitHostPort(r.RemoteAddr)
+		requestHost := r.URL.Hostname()
+		if requestHost == "" {
+			requestHost = r.Host
+			if h, _, e := net.SplitHostPort(requestHost); e == nil {
+				requestHost = h
+			}
+		}
+		local := splitErr == nil && net.ParseIP(host).IsLoopback() &&
+			(requestHost == "localhost" || requestHost == "127.0.0.1" || requestHost == "::1" || requestHost == "[::1]")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/connections/dingtalk/dws-auth":
 			job = s.dwsAuth.Status(s.cfg.Connections)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/connections/dingtalk/dws-auth":
-			host, _, splitErr := net.SplitHostPort(r.RemoteAddr)
-			ip := net.ParseIP(host)
-			requestHost := r.URL.Hostname()
-			if requestHost == "" {
-				requestHost = r.Host
-				if h, _, e := net.SplitHostPort(requestHost); e == nil {
-					requestHost = h
-				}
-			}
-			if splitErr != nil || ip == nil || !ip.IsLoopback() || (requestHost != "localhost" && requestHost != "127.0.0.1" && requestHost != "::1" && requestHost != "[::1]") {
+			if !local {
 				writeError(w, 400, "请在运行 Relay 的电脑上通过 localhost 或 127.0.0.1 打开工作台，完成网页授权")
 				return
 			}
@@ -69,7 +74,17 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 			writeError(w, 400, err.Error())
 			return
 		}
-		writeJSON(w, 200, job)
+		// Only the browser on the control host can complete the local callback.
+		// Never send a challenge URL to another computer, even to the owner.
+		if !local {
+			job.URL = ""
+		}
+		job.Code, job.ExpectedCorp, job.ExpectedProfile, job.Revision = "", "", "", ""
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, struct {
+			dingtalkops.AuthJob
+			CanStart bool `json:"can_start"`
+		}{job, local})
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -113,7 +128,7 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 			writeJSON(w, 200, report)
 			return
 		case "/api/connections":
-			writeJSON(w, 200, s.connectionView(actor))
+			writeJSON(w, 200, s.connectionView(r.Context(), actor))
 			return
 		case "/api/connections/node/update":
 			// Progress of a node's component update; only whoever manages the node.
@@ -128,14 +143,19 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 			return
 		case "/api/nodes":
 			nodes, localVisible := s.visibleNodes(actor)
+			access := s.nodeAccess(actor)
+			inspect := func(node localconfig.Node) execnode.Info {
+				return sharedNodeInfo(s.inspectNode(r.Context(), node), nodeDisplayName(node, false), access.CanManage(node))
+			}
+			localInfo := func() execnode.Info { return sharedNodeInfo(s.localNodeInfo(), "控制主机", access.Admin) }
 			if id := r.URL.Query().Get("node"); id != "" {
 				if id == "local" && localVisible {
-					writeJSON(w, 200, map[string]any{"nodes": []execnode.Info{s.localNodeInfo()}})
+					writeJSON(w, 200, map[string]any{"nodes": []execnode.Info{localInfo()}})
 					return
 				}
 				for _, node := range nodes {
 					if node.ID == id {
-						info := s.inspectNode(r.Context(), node)
+						info := inspect(node)
 						writeJSON(w, 200, map[string]any{"nodes": []execnode.Info{info}})
 						return
 					}
@@ -149,12 +169,12 @@ func (s *Server) connections(w http.ResponseWriter, r *http.Request, actor model
 				wg.Add(1)
 				go func(i int, n localconfig.Node) {
 					defer wg.Done()
-					infos[i] = s.inspectNode(r.Context(), n)
+					infos[i] = inspect(n)
 				}(i, n)
 			}
 			wg.Wait()
 			if localVisible {
-				infos = append([]execnode.Info{s.localNodeInfo()}, infos...)
+				infos = append([]execnode.Info{localInfo()}, infos...)
 			}
 			writeJSON(w, 200, map[string]any{"nodes": infos})
 			return

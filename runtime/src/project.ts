@@ -1,6 +1,6 @@
 import { nodeFileTools } from './node-files.ts'
 import { nodeAccessTools } from './node-access.ts'
-import { sessionPage, sessionEventText } from './session-history.ts'
+import { projectSessionPage, sessionEventText } from './session-history.ts'
 import { mediaFor, mediaTools } from './media.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { sessionModel } from './session-models.ts'
@@ -448,7 +448,13 @@ export class ProjectRuntime {
     ]
   }
 
-  async ensureRouter(): Promise<Agent> {
+  private openingRouter?: Promise<Agent>
+  ensureRouter(): Promise<Agent> {
+    // A first page, a second tab and the first delivery can arrive together.
+    // Only share the in-flight operation, never a stale Agent or a failure.
+    return this.openingRouter ??= this.openRouter().finally(() => { this.openingRouter = undefined })
+  }
+  private async openRouter(): Promise<Agent> {
     const directory = this.config.nodeId === 'local' ? this.config.directory : join(this.stateDir, 'router')
     mkdirSync(directory, { recursive: true })
     return this.sessions.ensure(this.masterId, directory, `${this.config.name} · Router`, 'orchestrator')
@@ -721,8 +727,9 @@ export class ProjectRuntime {
   }
   async inspect(sessionId: string, after = -1, limit = 100) {
     const {ticketId}=await this.sessionAccess(sessionId)
+    if (sessionId === this.masterId && this.openingRouter) await this.openingRouter
     const meta=await this.ctx.sessionPersistence.stat(sessionId as SessionId)
-    const page=meta?await sessionPage(this.ctx,sessionId,after,limit):{events:[],hasMore:false,nextAfter:after}
+    const page=meta?await projectSessionPage(this.ctx, this.masterId, sessionId, after, limit):{events:[],hasMore:false,nextAfter:after}
     const calls = new Set(page.events.flatMap(event => 'callId' in event.data ? [event.data.callId] : []))
     return { sessionId, parentSessionId: meta?.header.parentSession, running:this.ctx.agents.get(sessionId as SessionId)?.status==='running', model: meta?await sessionModel(this.ctx, sessionId):{lastUsed:null,next:(await this.ctx.sessionController.modelCatalog()).default},
       projections: meta ? await sessionProjections(this.ctx, sessionId) : undefined,

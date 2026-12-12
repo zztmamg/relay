@@ -378,7 +378,7 @@ func (e *Engine) CreateChat(ctx context.Context, actor model.Actor, in CreateCha
 }
 
 // A fork is another private chat backed by DSH's own inherited Session log.
-func (e *Engine) RegisterChatFork(ctx context.Context, actor model.Actor, source, id, session string) (model.Conversation, error) {
+func (e *Engine) RegisterChatFork(ctx context.Context, actor model.Actor, source, id, session, node string) (model.Conversation, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	actor = e.canonicalActorLocked(actor)
@@ -398,6 +398,11 @@ func (e *Engine) RegisterChatFork(ctx context.Context, actor model.Actor, source
 		}
 	}
 	c := *original
+	// The fork inherits the runtime's actual node, including on retries after
+	// the personal assistant has moved to a different machine.
+	if original.Kind == "assistant" && node != "" {
+		c.Context.NodeID = node
+	}
 	c.ID = id
 	c.Kind = "chat"
 	c.Title = original.Title + " · 分支"
@@ -944,7 +949,10 @@ func (e *Engine) CreateProductProject(ctx context.Context, actor model.Actor, in
 		return model.Project{}, err
 	}
 	in.Directory = strings.TrimSpace(in.Directory)
-	if !draftIDPattern.MatchString(in.ID) || strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 160 || len(in.Description) > 20000 {
+	if !draftIDPattern.MatchString(in.ID) || in.ID[0] == '-' || in.ID[0] == '_' {
+		return model.Project{}, fmt.Errorf("%w: 项目标识须以字母或数字开头，只能使用英文字母、数字、下划线和连字符，最多 128 个字符", ErrBadRequest)
+	}
+	if strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 160 || len(in.Description) > 20000 {
 		return model.Project{}, ErrBadRequest
 	}
 	if in.WorkspaceID != "" && e.workspaceLocked(actor, in.WorkspaceID) == nil {

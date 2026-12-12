@@ -79,6 +79,7 @@ func TestProductOpenAPIContract(t *testing.T) {
 	call("PATCH", "/api/projects/project", "/api/projects/{projectId}", "owner", `{"expectedVersion":1,"name":"Conflicting"}`, 409)
 	task := call("POST", "/api/projects/project/tasks", "/api/projects/{projectId}/tasks", "member", `{"id":"task","title":"讨论","goal":"确定来源","startMode":"discussion"}`, 200)
 	conversation := task["conversationId"].(string)
+	call("POST", "/api/projects/project/tasks", "/api/projects/{projectId}/tasks", "member", `{"id":"plan","title":"核对","startMode":"planning"}`, 202)
 	call("GET", "/api/projects/project/tasks", "/api/projects/{projectId}/tasks", "member", "", 200)
 	call("GET", "/api/projects/project/tasks/task", "/api/projects/{projectId}/tasks/{taskId}", "member", "", 200)
 	base := "/api/conversations/" + conversation
@@ -99,6 +100,7 @@ func TestProductOpenAPIContract(t *testing.T) {
 	call("PUT", "/api/nodes/local/shares/project", "/api/nodes/{nodeId}/shares/{projectId}", "owner", `{"expectedVersion":0}`, 200)
 	call("GET", "/api/projects/project/wiki", "/api/projects/{projectId}/wiki", "owner", "", 200)
 	call("GET", "/api/projects/project/wiki/pages", "/api/projects/{projectId}/wiki/pages", "owner", "", 200)
+	call("GET", "/api/projects/project/wiki/pages?preview=true", "/api/projects/{projectId}/wiki/pages", "member", "", 200)
 	call("GET", "/api/projects/project/wiki/page?path=index.md", "/api/projects/{projectId}/wiki/page", "owner", "", 200)
 	call("GET", "/api/projects/project/wiki/search?query=wiki", "/api/projects/{projectId}/wiki/search", "owner", "", 200)
 	call("GET", "/api/projects/project/wiki/history", "/api/projects/{projectId}/wiki/history", "owner", "", 200)

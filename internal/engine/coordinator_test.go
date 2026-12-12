@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"relay/internal/localconfig"
 	"relay/internal/model"
 	"relay/internal/store"
 )
@@ -47,10 +48,17 @@ func TestRepositoryInitializationResumesAndPreservesOtherDirectories(t *testing.
 func TestGroupBindingIdempotenceAndExclusivity(t *testing.T) {
 	d := store.Empty()
 	d.Projects = []model.Project{{ID: "a"}, {ID: "b"}}
-	e, _ := New(context.Background(), Config{Store: store.NewMemory(&d)})
+	connections, err := localconfig.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(context.Background(), Config{Store: store.NewMemory(&d), Connections: connections})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer e.Close()
 	owner := model.Actor{ID: "owner", Role: model.RoleOwner}
-	b := model.GroupBinding{ProjectID: "a", CorpID: "org", AccountID: "bot", ConversationID: "group"}
+	b := verifiedGroupBinding{GroupBinding: model.GroupBinding{ProjectID: "a", CorpID: "org", AccountID: "bot", ConversationID: "group"}}
 	for i := 0; i < 2; i++ {
 		if _, err := e.Execute(context.Background(), owner, model.Command{Type: "project.group.bind", Payload: b}); err != nil {
 			t.Fatal(err)

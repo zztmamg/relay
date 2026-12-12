@@ -18,9 +18,9 @@
 .node-name-input[aria-invalid="true"] { border-bottom-color:var(--red); }
 .node-name-input:disabled { opacity:.6; cursor:wait; }
 .node-row-name small,.node-row-system small { color:var(--muted); font-size:11px; }
-.node-row-status { display:flex; align-items:center; gap:7px; min-width:0; white-space:nowrap; color:var(--muted-strong); font-size:12px; }
+.node-row-status { display:flex; align-items:center; gap:7px; min-width:0; line-height:1.5; color:var(--muted-strong); font-size:12px; }
 .node-row-status i { width:7px; height:7px; flex:none; border-radius:50%; background:var(--muted); }
-.node-row-status[data-status="online"] { color:var(--green); }
+.node-row-status[data-status="online"] { color:#22694f; }
 .node-row-status[data-status="online"] i { background:var(--green); }
 .node-row-status[data-status="offline"] i { background:var(--red); }
 .node-row-system,.node-row-counts { display:grid; gap:5px; min-width:0; color:var(--muted-strong); font-size:12px; }
@@ -46,7 +46,7 @@
 .node-detail-task small { flex:none; color:var(--muted); font-size:11px; }
 .node-row-details .product-node-shares { margin-top:20px; padding-top:16px; border-top:1px solid var(--line-soft); }
 .node-row-details .product-node-shares h3 { margin:0 0 6px; font-size:12px; font-weight:600; }
-.node-row-footer { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line-soft); color:var(--muted); font-size:11px; }
+.node-row-footer { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line-soft); color:var(--muted); font-size:11px; }
 .node-row-footer .text-button { font-size:12px; }
 @media(max-width:1100px) {
  .node-list-head,.node-row-summary { grid-template-columns:minmax(0,1.7fr) minmax(58px,.7fr) minmax(0,1fr) minmax(0,1fr) 50px; gap:10px; }
@@ -68,3 +68,4 @@
 .node-config-actions > button { width:100%; }
 .node-config-actions > .ui-feedback-anchor { top:3px; bottom:auto; right:0; }
 .node-setup-error { margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: #f9ece9; color: #8a3d39; font-size: var(--font-12); line-height: 1.6; overflow-wrap: anywhere; }
+.node-runtime-note { margin: 12px 0; color: var(--muted-strong); font-size: var(--font-13); line-height: 1.6; }

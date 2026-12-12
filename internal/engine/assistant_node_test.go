@@ -48,4 +48,8 @@ func TestPersonalAssistantWorkNode(t *testing.T) {
 	if moved.SessionID == c.SessionID || moved.Version != 3 {
 		t.Fatal("changing the node did not start a new session", moved)
 	}
+	fork, err := e.RegisterChatFork(ctx, alice, "a1", "branch", "branch-session", "alice-box")
+	if err != nil || fork.Kind != "chat" || fork.Context.NodeID != "alice-box" {
+		t.Fatal("fork lost the assistant's original node", fork, err)
+	}
 }

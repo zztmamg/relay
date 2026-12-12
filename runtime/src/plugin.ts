@@ -193,6 +193,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // listener exposed to browsers, models, execution nodes or IM senders.
     const path = url.pathname.split('/').filter(Boolean)
     const actor = ActorSchema.parse({ id: request.headers['x-relay-actor'], role: request.headers['x-relay-role'] })
+    if (url.pathname === '/v1/node-readiness' && request.method === 'POST') {
+      // Compare only controller-supplied registrations. No SSH connection,
+      // model sync or disclosure of the runtime's other nodes.
+      const expected = z.array(z.object({ id: z.string(), host: z.string() })).parse(await body(request))
+      reply(response, 200, { registered: ['local', ...expected.filter(n => nodes.registered(n.id, n.host)).map(n => n.id)] })
+      return
+    }
     if (path[0] === 'v1' && path[1] === 'nodes') {
       if (access) await access.manageNode(actor, path[2] === 'deployment' && request.method === 'GET' ? undefined : Id.parse(path[2]))
       else if (actor.role !== 'owner') throw new RelayError(403, 'owner_required', '节点管理权限不可确认。')
@@ -295,13 +302,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const input=z.object({id:Id,atSeq:z.number().int().nonnegative().optional()}).strict().parse(await body(request))
         const originKey=record<{parent:string;atSeq?:number}>(`relay:fork:${input.id}`)
         const existing=productConversations.config(input.id)
-        if(existing){const origin=registry.get(originKey);if(origin?.parent!==id||origin?.atSeq!==input.atSeq)throw new RelayError(409,'fork_conflict','分支标识已用于另一个位置');if(existing.owner.id!==actor.id)throw new RelayError(404,'not_found','分支不存在');reply(response,200,{sessionId:existing.sessionId});return}
+        if(existing){const origin=registry.get(originKey);if(origin?.parent!==id||origin?.atSeq!==input.atSeq)throw new RelayError(409,'fork_conflict','分支标识已用于另一个位置');if(existing.owner.id!==actor.id)throw new RelayError(404,'not_found','分支不存在');reply(response,200,{sessionId:existing.sessionId,nodeId:existing.nodeId});return}
         const fork=await ctx.sessionController.fork({sessionId:cfg.sessionId as SessionId,atSeq:input.atSeq})
         registry.set(originKey,{parent:id,atSeq:input.atSeq})
         productConversations.open({...cfg,id:input.id,sessionId:fork.sessionId,kind:'chat',version:1})
         const model=(await sessionModel(ctx,cfg.sessionId)).next
         if(model)await selections.select({sessionId:fork.sessionId,...model})
-        reply(response,200,fork);return
+        reply(response,200,{...fork,nodeId:cfg.nodeId});return
       }
       if(path.length===4&&path[3]==='queue'&&request.method==='POST') {
         const input=z.object({itemId:z.string().min(1),action:z.enum(['remove','steer','edit']),text:z.string().max(200000).optional()}).strict().parse(await body(request))
@@ -405,10 +412,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (!Object.hasOwn(value, 'github') && projects.get(id)?.config.github) value.github = projects.get(id)!.config.github
       if (value.nodeId !== 'local' && !nodes.get(value.nodeId)) throw new RelayError(409, 'node_unconfigured', '此节点的 DSH 环境未装配。')
       if (value.id !== id || actor.role !== 'owner' || (permitted ? !permitted.has(id) : actor.id !== value.ownerId)) throw new RelayError(403, 'forbidden', '只有项目所有者可以配置项目。')
-      const existing = projects.get(id)
       await models?.sync()
       await ProjectRuntime.validateModels(ctx, value)
       if (registry.get(deletionKey(id))) throw new RelayError(409, 'project_deleted', '项目已删除，旧配置不能重新创建项目。')
+      // A concurrent first settings read may have prepared this project while
+      // models were being validated. Update that instance in place.
+      const existing = projects.get(id)
       if (existing) {
         existing.validateDefaults(value)
         registry.set(projectKey(id), value)

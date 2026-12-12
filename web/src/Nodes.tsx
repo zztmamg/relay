@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError, request } from "./api";
-import { LOCAL_NODE_NAME_PLACEHOLDER, SettingsDialog, type Connections, type NodeConfig } from "./Connections";
+import { LOCAL_NODE_NAME_PLACEHOLDER, nodeReady, SettingsDialog, type Connections, type NodeConfig } from "./Connections";
 import { FeedbackPopover } from "./ui/FeedbackPopover";
 import { NodeShares } from "./NodeShares";
 import { taskStage, useOperation, type ProductTask } from "./product";
@@ -57,7 +57,7 @@ function pendingNode(id: string, name: string): NodeInfo {
 }
 
 const remoteNameHint = "远程名称同时用于 SSH 别名：以字母或数字开头，仅支持字母、数字、下划线和连字符，不能含点号，最多 63 个字符。";
-const validRemoteName = (name: string) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(name);
+const validRemoteName = (name: string) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(name);
 function NodeNameField({ name, remote, onSave, onError }: {
   name: string;
   remote: boolean;
@@ -146,6 +146,7 @@ export function NodesPage({
 }) {
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
   const [configs, setConfigs] = useState<NodeConfig[]>([]);
+  const [localReady, setLocalReady] = useState(true);
   const [localManageable, setLocalManageable] = useState(owner);
   const [localOwnerId, setLocalOwnerId] = useState("");
   const [checking, setChecking] = useState(true);
@@ -247,6 +248,7 @@ export function NodesPage({
         if (signal.aborted) return;
         const configured = (result.nodes || []).filter((node) => node.id !== "local");
         const localVisible = result.local_node_visible !== false;
+        setLocalReady(result.local_node_ready !== false);
         setLocalManageable(result.local_node_manageable ?? owner);
         setLocalOwnerId(result.local_node_owner_id || "");
         setConfigs(configured.map((node) => renamed.current[node.id] ? { ...node, name: renamed.current[node.id], name_customized: true, ssh_host: renamedTargets.current[node.id] || node.ssh_host } : node));
@@ -388,7 +390,7 @@ export function NodesPage({
     renamed.current[id] = name;
     if (result.node) renamedTargets.current[id] = result.node.ssh_host;
     setNodes((previous) => previous.map((node) => node.id === id ? { ...node, name } : node));
-    setConfigs((previous) => previous.map((node) => node.id === id ? result.node || { ...node, name, name_customized: true } : node));
+    setConfigs((previous) => previous.map((node) => node.id === id ? { ...node, ...result.node, name, name_customized: true } : node));
   };
   return (
     <div className="page-content nodes-page">
@@ -452,7 +454,9 @@ export function NodesPage({
           const config = configs.find((config) => config.id === n.id);
           const canManage = n.id === "local" ? localManageable : config?.can_manage ?? (owner || config?.owner_id === actorId);
           const setupState = config?.setup_state;
-          const prepared = !setupState || setupState === "ready";
+          const prepared = config ? nodeReady(config) : localReady;
+          const needsRuntime = !prepared && (!setupState || setupState === "ready");
+          const manual = needsRuntime && !!config && !setupState;
           const ready = n.status === "online" && prepared;
           const sshHost = config?.ssh_host;
           const hostDescription = n.id === "local" ? "控制主机" : sshHost || "远程主机";
@@ -471,7 +475,7 @@ export function NodesPage({
                   </span>
                 </span>
                 <span className="node-row-status" data-status={!prepared ? setupState === "failed" ? "unknown" : "checking" : n.status}>
-                  <i aria-hidden="true" />{!prepared ? setupState === "failed" ? "接入未完成" : "准备中" : ready ? n.component_outdated ? "在线 · 组件需更新" : "在线" : n.status === "checking" ? "检查中" : n.status === "offline" ? "未连接" : "待确认"}
+                  <i aria-hidden="true" />{needsRuntime ? manual ? "仅登记 SSH" : "运行环境不可用" : !prepared ? setupState === "failed" ? "接入未完成" : "准备中" : ready ? n.component_outdated ? "在线 · 组件需更新" : "在线" : n.status === "checking" ? "检查中" : n.status === "offline" ? "未连接" : "待确认"}
                 </span>
                 <span className="node-row-system">
                   <span>{n.os ? `${n.os} / ${n.arch}` : "系统未知"}</span>
@@ -496,7 +500,7 @@ export function NodesPage({
                       <div><dt>系统</dt><dd>{n.os ? `${n.os} / ${n.arch}` : "未知"}</dd></div>
                       <div><dt>执行账号</dt><dd>{n.user || "未知"}</dd></div>
                       <div><dt>CPU</dt><dd>{n.cpus ? `${n.cpus} 核` : "未知"}</dd></div>
-                      <div><dt>Git</dt><dd>{ready ? (n.git ? "已安装" : "未安装") : "未知"}</dd></div>
+                      <div><dt>Git</dt><dd>{n.status === "online" ? (n.git ? "已安装" : "未安装") : "未知"}</dd></div>
                     </dl>
                   </section>
                   <section className="node-detail-section">
@@ -521,9 +525,14 @@ export function NodesPage({
                 {expandedNodes.has(n.id) && <NodeShares nodeId={n.id} actorId={actorId} projects={projects}
                   canCreate={canManage} admin={owner} />}
                 {setupState === "failed" && config?.setup_error && <p className="node-setup-error" role="note">接入失败的原因：{config.setup_error}</p>}
+                {needsRuntime && <p className="node-runtime-note">
+                  {n.status === "online" ? "连接正常。" : ""}助手运行环境尚不可用。
+                  {canManage ? "请检查 Relay 运行环境，再点击“检查连接”重新检测。" : "请联系节点所有者完成接入。"}
+                </p>}
                 <div className="node-row-footer">
                   <span>{n.observed_at ? `${n.status === "checking" || n.status === "unknown" ? "上次检查于" : "检查于"} ${new Date(n.observed_at).toLocaleTimeString("zh-CN")}` : "暂无检查结果"}</span>
                   {canManage && n.id !== "local" && <>
+                    {manual && <Button className="text-button" onClick={() => void beginJoin()}>生成新接入命令</Button>}
                     {setupState && setupState !== "ready" && <Button className="text-button" onClick={() => void beginJoin(n.id)}>继续接入</Button>}
                     {ready && n.component_outdated && <Button className="text-button" disabled={updatingNode !== ""} title="这个节点上的 Relay 程序比服务端旧，部分功能（如 Wiki）不可用" onClick={() => void updateComponent(n)}>{updatingNode === n.id ? `${updateStep[n.id] || "正在更新"}…` : "更新节点组件"}</Button>}
                     <Button className="text-button" onClick={() => { setEditingConnection(true); const config = configs.find((c) => c.id === n.id); setForm(config ? { ...config, name: config.name_customized ? config.name : "" } : null); }}>编辑连接</Button>
@@ -538,6 +547,7 @@ export function NodesPage({
       </div>
       {joinOpen && <SettingsDialog title="添加节点" onClose={() => { setJoinOpen(false); ++joinGeneration.current; }} busy={joinOp.busy}>
         <div className="settings-dialog-body node-enrollment">
+          <p className="node-runtime-note">在要接入的机器上运行命令。新接入会单独登记节点，原手动 SSH 配置保留。</p>
           <textarea className="node-install-command" aria-label="节点安装命令" readOnly rows={4}
             value={joinCommand} placeholder="正在生成安装命令…" spellCheck={false} />
           <div className="node-enrollment-status" aria-live="polite">
@@ -584,7 +594,7 @@ export function NodesPage({
               <label>
                 <span>名称（可选）</span>
                 <input
-                  maxLength={80}
+                  maxLength={63}
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder={form.hostname || "默认使用系统主机名"}
@@ -603,6 +613,7 @@ export function NodesPage({
                   }
                   placeholder="root@your-host 或别名"
                 />
+                {!editingConnection && <small className="field-hint">手动保存只登记 SSH 连接。助手需要这台主机已接入 Relay 并配置好运行环境。</small>}
               </label>
               <div className="form-columns">
                 <label>

@@ -22,7 +22,7 @@ import { AlertTriangle, ArrowUp, Bot, ChevronRight, Info, MessageSquare, MoreHor
 import { request } from "./api";
 import { GroupAccessRequests } from "./NodeAccess";
 import { useLiveResource } from "./LiveUpdates";
-import { loadDiscussion, loadSession, type Discussion, type Session } from "./live-conversation";
+import { latestTurn, loadDiscussion, loadSession, type Discussion, type Session } from "./live-conversation";
 import { MarkdownMessage, useSessionDraft } from "./Conversation";
 import { SessionModelPicker, SessionTranscript } from "./Superagent";
 import { SettingsDialog } from "./Connections";
@@ -40,6 +40,7 @@ import { GroupMessage } from "./GroupMessage";
 import {
   completeOperation,
   dateText,
+  deliveryIssue,
   enc,
   errorText,
   json,
@@ -56,10 +57,6 @@ export type SelectedTaskMessages = {
   source: { conversationId: string; messageIds: string[]; replyIds: string[] };
   preview: { author: string; text: string; createdAt: string }[];
 };
-const states: Record<string, string> = {
-  failed: "没有处理成功",
-  unknown: "结果待核对",
-};
 // The project assistant read the message and created no task; it may have
 // answered it directly. Not a failure, and nothing for the person to do.
 const declined = (message: Message) => !message.error && message.effect === "router" && message.runtimeDelivery?.decision === "ignore";
@@ -74,12 +71,6 @@ const effects: Record<string, string> = {
 function useSessionEvents(endpoint?: string, topics: string[] = []) {
   const resource = useLiveResource<Session>(endpoint, (signal, previous) => loadSession(endpoint!, signal, previous), true, topics);
   const [streamEnabled, setStreamEnabled] = useState(false);
-  const resourceUpdatedAt = useRef(0);
-  const previousData = useRef<Session | undefined>(undefined);
-  if (resource.data !== previousData.current) {
-    previousData.current = resource.data;
-    if (resource.data) resourceUpdatedAt.current = Date.now();
-  }
   useEffect(() => {
     setStreamEnabled(false);
   }, [resource.data?.sessionId]);
@@ -96,28 +87,23 @@ function useSessionEvents(endpoint?: string, topics: string[] = []) {
   }, [resource.data?.sessionId, resource.data?.events.length, resource.data?.running, resource.data?.latestSequence]);
   const stream = useSessionStream(streamEnabled ? resource.data?.sessionId : undefined);
   const ended = stream.link === "ended";
-  const now = Date.now();
-  const streamFresh =
-    stream.link === "live" &&
-    Boolean(stream.lastFrameAt) &&
-    (!stream.resumedAt || (stream.lastFrameAt ?? 0) >= stream.resumedAt || now - stream.resumedAt < 10_000) &&
-    now - (stream.lastFrameAt ?? 0) < 10_000;
-  const httpFresh = Boolean(resourceUpdatedAt.current) && now - resourceUpdatedAt.current < 10_000;
-  const effectiveRunning = ended
-    ? false
-    : streamFresh
-      ? (stream.running ?? resource.data?.running)
-      : stream.link === "live" || httpFresh
-        ? resource.data?.running
-        : false;
+  const events = useMemo(() => [
+    ...new Map([...(resource.data?.events || []), ...stream.events].map(event => [event.seq, event])).values(),
+  ].sort((a, b) => a.seq - b.seq), [resource.data?.events, stream.events]);
+  const turn = latestTurn(events);
+  // A stale connection never closes a turn. Keep the stop action and HTTP
+  // fallback until we receive a matching end, including during reconnects.
+  const live = stream.link === "live";
+  const reportedRunning = live ? stream.running ?? resource.data?.running : resource.data?.running || stream.running;
+  const running = turn ? turn.type === "turn/start" : reportedRunning;
   const data = resource.data && !ended ? { ...resource.data,
-    events: [...new Map([...resource.data.events, ...stream.events].map(event => [event.seq,event])).values()].sort((a,b)=>a.seq-b.seq),
-    children: stream.children ?? resource.data.children,
-    running: effectiveRunning,
-    model: stream.projections?.modelSelection ?? resource.data.model,
-    projections: stream.projections ?? resource.data.projections,
+    events,
+    children: live ? stream.children ?? resource.data.children : resource.data.children,
+    running,
+    model: live ? stream.projections?.modelSelection ?? resource.data.model : resource.data.model,
+    projections: live ? stream.projections ?? resource.data.projections : resource.data.projections,
   } : undefined;
-  return { ...resource, data, stream, activateStream: () => setStreamEnabled(true) };
+  return { ...resource, data, stream: live && running ? stream : { ...stream, live: undefined }, activateStream: () => setStreamEnabled(true) };
 }
 
 export function ProcessView({
@@ -203,6 +189,8 @@ export function ProductConversation({
   groupName,
   lead,
   onAskAssistant,
+  sendBlocked,
+  discussionRequest,
 }: {
   conversation: Conversation;
   actorId: string;
@@ -219,6 +207,8 @@ export function ProductConversation({
   lead?: ReactNode;
   /** Group only: hand chosen messages to the project assistant. */
   onAskAssistant?: (text: string) => Promise<boolean>;
+  sendBlocked?: string;
+  discussionRequest?: number;
 }) {
   const people = usePeople();
   const base = `/api/conversations/${enc(conversation.id)}`;
@@ -253,6 +243,7 @@ export function ProductConversation({
   const [filesOpen,setFilesOpen]=useState(false);
   const [forkBusy,setForkBusy]=useState(false);
   const forkAt=async(seq:number,redo=false)=>{
+    if(redo && sendBlocked)return;
     setForkBusy(true);
     await op.run(async()=>{
       const id=crypto.randomUUID();
@@ -266,6 +257,11 @@ export function ProductConversation({
   const [tab, setTab] = useState<"discussion" | "process">("discussion");
   const timelineRef = useRef<HTMLDivElement>(null),
     followingLatest = useRef(true);
+  useLayoutEffect(() => {
+    if (!discussionRequest) return;
+    followingLatest.current = false;
+    setTab("discussion");
+  }, [discussionRequest]);
   const [showLatest, setShowLatest] = useState(false);
   const topics = conversation.projectId ? [`project:${conversation.projectId}`] : [];
   const discussion = useLiveResource<Discussion>(`${base}/messages`, (signal, previous) => loadDiscussion(base, signal, previous), true, topics);
@@ -308,7 +304,26 @@ export function ProductConversation({
   const [editingPending, setEditingPending] = useState<PendingInput>();
   const [loadingHint, setLoadingHint] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
-  const sessionEvents = session.data?.events || [];
+  // The project router also works on other threads. Only delivered replies
+  // belong to this discussion. Its raw events remain in the project process.
+  const sessionEvents = projectAssistant ? [] : session.data?.events || [];
+  const liveAnswer = projectAssistant ? undefined : session.stream.live;
+  const replyCheckpoint = useMemo(() => {
+    if (!projectAssistant || !session.data) return;
+    // A reply can reach the channel before the router finishes its other work.
+    const results = new Map<string, number>();
+    const events = session.data.events;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const { type, data, seq } = events[i];
+      if (type === "turn/end") return seq;
+      if (!data.callId) continue;
+      if (type === "tool/result") results.set(data.callId, seq);
+      if (type === "tool/call" && data.name === "orchestrator_reply" && results.has(data.callId)) return results.get(data.callId);
+    }
+  }, [projectAssistant, session.data?.events]);
+  useEffect(() => {
+    if (replyCheckpoint !== undefined && !error) discussion.refresh();
+  }, [replyCheckpoint, discussion.refresh, error]);
   const messageIdSet = useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
   const pendingQueue = usePendingInputs(session.data?.projections?.inbox, messageIdSet);
 
@@ -456,6 +471,7 @@ export function ProductConversation({
     };
   }, [base, input, draft, group, projectAssistant]);
   async function send(existing?: Message) {
+    if (sendBlocked) return;
     if (!existing && !draft.trim() && !attachments.length) return;
     const payload: Input = existing
       ? {
@@ -479,26 +495,23 @@ export function ProductConversation({
       try {
         return await request<Message>(`${base}/messages`, json("POST", payload));
       } catch (err) {
-        throw new Error(`没有发出去，内容还在输入框里：${errorText(err)}`);
+        throw new Error(`${existing ? "原消息已保存，重试结果待确认" : "发送结果待确认，内容还在输入框里"}。${errorText(err)}`);
       }
     }); // No success notice: the message itself appears in the conversation.
     if (value) {
-      activateStream();
-      if (
-        value.deliveryState === "saved" ||
-        value.deliveryState === "accepted"
-      ) {
-        const completed = completeOperation(`relay:message-operation:${actorId}:${conversation.id}`,payload.id);
-        if (!existing || completed && draft.trim() === existing.text) {
+      const issue = deliveryIssue(value);
+      if (issue) op.report(issue);
+      else activateStream();
+      // Even a negative delivery receipt refers to a saved message. Retry
+      // that row with its ID and attachments, leaving any newer draft alone.
+      if (discussion.data || !issue) {
+        completeOperation(`relay:message-operation:${actorId}:${conversation.id}`,payload.id);
+        if (!existing) {
           setDraft("");setAttachments([]);
           setDelivery(group ? "discussion_only" : "auto");
           setMessageMode("steer");
           setReply(undefined);
         }
-      } else {
-        op.report(
-          value.error || "消息已保存，但投递尚未成功。重试会使用原消息标识。",
-        );
       }
       if (discussion.data) discussion.replace({ ...discussion.data,
         messages: [...new Map([...discussion.data.messages, value].map(message => [message.id, message])).values()] });
@@ -508,6 +521,7 @@ export function ProductConversation({
     }
   }
   async function retryFailedTurn(turnSeq: number) {
+    if (sendBlocked) return;
     const payload: Input = {
       id: stableId(
         `relay:turn-retry:${actorId}:${conversation.id}`,
@@ -521,7 +535,9 @@ export function ProductConversation({
       request<Message>(`${base}/messages`, json("POST", payload)),
     );
     if (value) {
-      activateStream();
+      const issue = deliveryIssue(value);
+      if (issue) op.report(issue);
+      else activateStream();
       if (discussion.data)
         discussion.replace({
           ...discussion.data,
@@ -598,6 +614,7 @@ export function ProductConversation({
     ...sessionEvents.map((e) => (e.time < 1e12 ? e.time * 1000 : e.time)),
     ...replies.map((r) => Date.parse(r.createdAt) || 0),
   );
+  const answered = new Set(replies.map(r => r.inputId).filter(Boolean));
 
   const timeline: TimelineRow[] = [
     ...tools.map((event) => ({ key: `tool-${event.seq}`, seq: event.seq, time: event.time < 1e12 ? event.time * 1000 : event.time, tool: event })),
@@ -622,6 +639,7 @@ export function ProductConversation({
         !group &&
         !consumed &&
         !withdrawn &&
+        !answered.has(m.inputId) &&
         m.effect !== "discussion_only" &&
         (pendingQueue.byRequestId.has(m.id) ||
           m.deliveryState === "pending" ||
@@ -694,6 +712,7 @@ export function ProductConversation({
         (m) =>
           m.effect !== "discussion_only" &&
           m.deliveryState === "accepted" &&
+          !answered.has(m.inputId) &&
           !sessionFacts.consumedByRequestId.has(m.id) &&
           !["processed", "withdrawn", "failed"].includes(
             m.runtimeDelivery?.state || "",
@@ -705,13 +724,14 @@ export function ProductConversation({
       (("message" in lastRow &&
         lastRow.message.effect !== "discussion_only" &&
         lastRow.message.deliveryState === "accepted" &&
-        lastRow.message.runtimeDelivery?.state !== "withdrawn") ||
+        !answered.has(lastRow.message.inputId) &&
+        !["processed", "failed", "withdrawn"].includes(lastRow.message.runtimeDelivery?.state || "")) ||
         "human" in lastRow ||
         "pendingOrphan" in lastRow),
   );
-  const hasActiveWork = Boolean(
-    session.data?.running || stopping || hasUnreadPending || lastRowIsUserUnanswered,
-  );
+  const waitingForReply = hasUnreadPending || lastRowIsUserUnanswered;
+  const conversationRunning = session.data?.running && (!projectAssistant || waitingForReply);
+  const hasActiveWork = Boolean(conversationRunning || stopping || waitingForReply);
 
   useEffect(() => {
     if (
@@ -720,6 +740,8 @@ export function ProductConversation({
       session.stream.link === "live" ||
       session.stream.link === "ended" ||
       session.stream.offline ||
+      (session.error && !session.data) ||
+      (discussion.error && !discussion.data) ||
       !hasActiveWork
     )
       return;
@@ -733,6 +755,8 @@ export function ProductConversation({
     group,
     session.stream.link,
     session.stream.offline,
+    Boolean(session.error && !session.data),
+    Boolean(discussion.error && !discussion.data),
     hasActiveWork,
     discussion.refresh,
     session.refresh,
@@ -772,11 +796,11 @@ export function ProductConversation({
     // it in view instead of jumping past it to an empty bottom.
     if (lead && !messages.length && !replies.length) return;
     if (el && followingLatest.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, session.data?.events.length, session.stream.live, replies.length, discussion.data?.taskUpdates, tab, lead]);
+  }, [messages.length, sessionEvents.length, liveAnswer, replies.length, discussion.data?.taskUpdates, tab, lead]);
   return (
     <section
       className="product-conversation conversation-workspace"
-      aria-label={personal ? "个人会话" : group ? "项目群聊" : "任务评论区"}
+      aria-label={personal ? "个人会话" : group ? "项目群聊" : projectAssistant ? "项目助手会话" : "任务评论区"}
       data-personal={personal}
       data-group={group}
       data-selecting={selecting}
@@ -810,7 +834,8 @@ export function ProductConversation({
         </div>}
         <div className="conversation-heading-actions">
         {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" onClick={()=>setFilesOpen(true)}><FolderOpen size={16}/><span>文件与产物</span></Button>}
-        {!group && session.data && <TeamPanel session={session.data} onChild={id=>setTeamChild(id)}/>}
+        {!group && !projectAssistant && session.data && <TeamPanel session={session.data} onChild={id=>setTeamChild(id)}/>}
+        {projectAssistant && tab === "process" && <Button variant="ghost" onClick={() => setTab("discussion")}>返回对话</Button>}
         {group && conversation.projectId && <GroupAccessRequests projectId={conversation.projectId} />}
         {group && <Popover.Root><Popover.Trigger asChild><Button variant="ghost" className="group-members-button" aria-label={`查看 ${members.length} 位群成员`}><Users size={16} /><span>{members.length} 位成员</span></Button></Popover.Trigger>
           <Popover.Portal><Popover.Content className="conversation-popover group-member-list" side="bottom" align="end" sideOffset={8} collisionPadding={12} aria-label="群成员">
@@ -832,6 +857,9 @@ export function ProductConversation({
         >
           <RefreshCw size={15} />{group ? "刷新群聊" : "刷新讨论"}
         </Button>
+        {projectAssistant && tab === "discussion" && <Popover.Close asChild>
+          <Button variant="ghost" onClick={() => setTab("process")}>查看项目助手全部处理记录</Button>
+        </Popover.Close>}
         {conversation.kind === "chat" && (
           <>
             <Button onClick={() => { setTitleDraft(conversation.title); setRenaming(true); }}>重命名</Button>
@@ -894,7 +922,7 @@ export function ProductConversation({
         <ProcessView
           endpoint={`${base}/session`}
           topics={topics}
-          showTeam={false}
+          showTeam={projectAssistant}
           onError={op.report}
           onTask={onTask}
           onArchive={
@@ -1035,7 +1063,8 @@ export function ProductConversation({
                         type="button"
                         variant="ghost"
                         className="agent-turn-marker-btn"
-                        disabled={op.busy}
+                        disabled={op.busy || !!sendBlocked}
+                        title={sendBlocked}
                         onClick={() => void retryFailedTurn(row.turnMarker.seq)}
                       >
                         重试
@@ -1101,7 +1130,7 @@ export function ProductConversation({
                 const isWithdrawn = !group && m.runtimeDelivery?.state === "withdrawn";
                 const isConsumed = !group && sessionFacts.consumedByRequestId.has(m.id);
                 const pendingEntry = personal && !isWithdrawn && !isConsumed ? pendingQueue.byRequestId.get(m.id) : undefined;
-                const sendFailed = isOwn && ["failed", "pending"].includes(m.deliveryState);
+                const sendFailed = ["failed", "pending"].includes(m.deliveryState);
                 const ageMs = clockNow - (Date.parse(m.createdAt) || clockNow);
                 const runtimeState = m.runtimeDelivery?.state;
                 const pausedInInbox = Boolean(pendingEntry && !session.data?.running);
@@ -1113,9 +1142,13 @@ export function ProductConversation({
                     : pendingEntry.kind === "next-step"
                       ? "助手下一步会读到"
                       : "排队中 · 这轮结束后处理";
+                } else if (m.deliveryState === "accepted" && !isConsumed && !answered.has(m.inputId) &&
+                  (runtimeState === "unknown" || runtimeState === "unavailable")) {
+                  pendingLabel = "已保存，处理状态待确认";
                 } else if (
                   !isWithdrawn &&
                   !isConsumed &&
+                  !answered.has(m.inputId) &&
                   m.effect !== "discussion_only" &&
                   m.deliveryState === "accepted" &&
                   (!runtimeState || runtimeState === "queued" || runtimeState === "waiting_worker")
@@ -1186,10 +1219,10 @@ export function ProductConversation({
                       </Button>
                       {sendFailed && (
                         <>
-                          <span className="product-footer-status is-error">没发出去</span>
-                          <Button disabled={op.busy} onClick={() => void send(m)}>
+                          <span className="product-footer-status is-error">{m.deliveryState === "failed" ? "已保存，未送达助手" : "已保存，送达待确认"}</span>
+                          {isOwn && <Button disabled={op.busy || !!sendBlocked} title={sendBlocked} onClick={() => void send(m)}>
                             重试
-                          </Button>
+                          </Button>}
                         </>
                       )}
                       {pendingLabel && (
@@ -1298,7 +1331,7 @@ export function ProductConversation({
                     })} />}
                   </header>
                   <FullReply text={row.event.data.content?.map(b=>b.text||'').join('\n')||''} truncated={row.event.truncated} endpoint={`${base}/session`} sequence={row.event.seq}/>
-                  <SessionImages sessionId={session.data!.sessionId} content={row.event.data.content}/>{personal&&<div className="message-answer-actions"><Button variant="ghost" disabled={forkBusy || session.data?.running} onClick={()=>void forkAt(row.event.seq)}>从这里分支</Button><Button variant="ghost" disabled={forkBusy || session.data?.running} onClick={()=>void forkAt(row.event.seq,true)}>用当前选择的模型重答</Button></div>}
+                  <SessionImages sessionId={session.data!.sessionId} content={row.event.data.content}/>{personal&&<div className="message-answer-actions"><Button variant="ghost" disabled={forkBusy || session.data?.running} onClick={()=>void forkAt(row.event.seq)}>从这里分支</Button><Button variant="ghost" title={sendBlocked} disabled={forkBusy || session.data?.running || !!sendBlocked} onClick={()=>void forkAt(row.event.seq,true)}>用当前选择的模型重答</Button></div>}
                   {allowAI && conversation.kind === "task" && (
                     <Button
                       onClick={() =>
@@ -1319,16 +1352,16 @@ export function ProductConversation({
               );
               return group ? <div key={row.key} className="group-timeline-entry">{separated && dateLabel && <div className="group-time-divider"><time>{dateLabel}</time></div>}{current}</div> : current;
             })}
-            {!group&&session.stream.live&&<div className="agent-stream"><MarkdownMessage text={session.stream.live.content.map(b=>b.text||'').join('\n')}/></div>}
+            {!group&&liveAnswer&&<div className="agent-stream"><MarkdownMessage text={liveAnswer.content.map(b=>b.text||'').join('\n')}/></div>}
             </div>
           </div>
           {!group && sessionExpected && (
             <LiveTail
-              running={session.data?.running}
+              running={conversationRunning}
               stopping={stopping}
               events={sessionEvents}
-              live={session.stream.live}
-              children={session.data?.children}
+              live={liveAnswer}
+              children={projectAssistant ? [] : session.data?.children}
               link={session.stream.link}
               endedReason={session.stream.endedReason}
               offline={session.stream.offline}
@@ -1376,7 +1409,7 @@ export function ProductConversation({
               readOnly={op.busy}
               placeholder={
                 personal
-                  ? "说说你想完成什么…"
+                  ? sendBlocked || "说说你想完成什么…"
                   : group ? "发送消息，输入 @ 提及成员" : projectAssistant ? "问项目助手，或请它安排一件事…" : "补充背景、提出问题或说明下一步…"
               }
               value={draft}
@@ -1442,9 +1475,9 @@ export function ProductConversation({
                 className={group ? "product-send" : "button primary product-send"}
                 type="submit"
                 form={composerFormId}
-                disabled={op.busy || !draft.trim() && !attachments.length}
+                disabled={op.busy || !!sendBlocked || !draft.trim() && !attachments.length}
                 aria-label={op.busy ? "发送中" : "发送"}
-                title={op.busy ? "发送中" : "发送"}
+                title={sendBlocked || (op.busy ? "发送中" : "发送")}
               >
                 {group ? <SendHorizontal size={19} /> : <ArrowUp size={16} />}
               </Button>
@@ -1470,6 +1503,9 @@ export function ProductConversation({
             : []),
           ...(previewError
             ? [{ id: "preview", message: previewError, tone: "error" as const }]
+            : []),
+          ...(repliesStatus === "unavailable"
+            ? [{ id: "router", message: "项目助手的回复暂不可读取，已保存讨论不受影响。", tone: "warning" as const }]
             : []),
           ...(session.error
             ? [
@@ -1565,20 +1601,6 @@ export function ProductConversation({
           </form>
         </SettingsDialog>
       )}
-      <FeedbackPopover
-        label="项目群回复状态"
-        items={
-          repliesStatus === "unavailable"
-            ? [
-                {
-                  id: "router",
-                  message: "项目助手的回复暂不可读取，已保存讨论不受影响。",
-                  tone: "warning",
-                },
-              ]
-            : []
-        }
-      />
     </section>
   );
 }

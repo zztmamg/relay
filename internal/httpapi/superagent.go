@@ -190,6 +190,26 @@ func (s *Server) superagent(w http.ResponseWriter, r *http.Request, actor model.
 	if r.URL.RawQuery != "" {
 		runtimePath += "?" + r.URL.RawQuery
 	}
+	if len(parts) == 2 && r.Method == http.MethodGet {
+		// A new project's settings can be opened before its first chat.
+		// Only a missing binding calls ensure. It does not prompt a model.
+		result, err := s.cfg.Superagent.Request(r.Context(), actor, r.Method, runtimePath, nil)
+		var missing *superagent.Error
+		if errors.As(err, &missing) && missing.Status == http.StatusNotFound && (missing.Code == "project_not_found" || missing.Code == "") {
+			if err = s.e.EnsureProductRuntime(r.Context(), actor, project.ID); err == nil {
+				result, err = s.cfg.Superagent.Request(r.Context(), actor, r.Method, runtimePath, nil)
+			}
+		}
+		if err == nil {
+			err = s.e.RequireProjectAccess(actor, project.ID)
+		}
+		if err != nil {
+			s.runtimeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	s.runtimeRequest(w, r, actor, runtimePath, payload)
 }
 

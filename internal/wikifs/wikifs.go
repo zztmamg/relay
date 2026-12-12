@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -95,11 +96,16 @@ func cleanPage(p string) (string, error) {
 }
 
 func git(ctx context.Context, root string, args ...string) (string, error) {
+	return gitInput(ctx, root, "", args...)
+}
+
+func gitInput(ctx context.Context, root, input string, args ...string) (string, error) {
 	// Fixed identity and no hooks or user configuration: the outcome must not
 	// depend on what happens to be configured on the node.
 	base := []string{"-C", root, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Relay", "-c", "user.email=relay@localhost", "-c", "core.quotePath=false", "-c", "commit.gpgsign=false"}
 	cmd := exec.CommandContext(ctx, "git", append(base, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C.UTF-8")
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "LC_ALL=C.UTF-8")
+	cmd.Stdin = strings.NewReader(input)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
@@ -133,30 +139,94 @@ func ensure(ctx context.Context, root string) error {
 		}
 	}
 	index := filepath.Join(root, indexPage)
-	if _, err := os.Stat(index); errors.Is(err, fs.ErrNotExist) {
+	if info, err := os.Lstat(index); errors.Is(err, fs.ErrNotExist) {
 		body := "# 项目 Wiki\n\n这里记录项目长期有效的事实和决定。每个主题一页，并在本页列出：\n\n- （还没有页面）\n"
 		if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
 			return err
 		}
+	} else if err != nil || !info.Mode().IsRegular() {
+		return errors.New("Wiki 首页必须是普通 Markdown 文件")
 	}
-	return commitPending(ctx, root, "建立 Wiki", "Relay")
+	return commitPending(ctx, root, "建立 Wiki", "Relay", "")
 }
 
-// commitPending records whatever changed in the directory since the last
-// commit. Edits made outside Relay (Obsidian, an editor) enter history here.
-func commitPending(ctx context.Context, root, message, author string) error {
-	status, err := git(ctx, root, "status", "--porcelain")
-	if err != nil || strings.TrimSpace(status) == "" {
+// Record visible Markdown edits from external editors, or only the new inbox
+// page when saving a note. Keep the user's staged work out of Relay commits.
+func commitPending(ctx context.Context, root, message, author, only string) error {
+	status, err := git(ctx, root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+	if err != nil {
 		return err
 	}
-	if _, err := git(ctx, root, "add", "-A"); err != nil {
-		return err
+	var fresh, changed strings.Builder
+	for entry := range strings.SplitSeq(status, "\x00") {
+		if len(entry) < 4 {
+			continue
+		}
+		state, name := entry[:2], entry[3:]
+		if only != "" && name != only {
+			continue
+		}
+		if cleaned, err := cleanPage(name); err != nil || cleaned != name {
+			continue
+		}
+		switch state {
+		case " D": // deleted outside Relay
+			// A file replaced by a directory would make Git expand the
+			// pathspec to every staged descendant of that directory.
+			if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		case "??", " M", " A":
+			if err := checkPage(root, name); err != nil {
+				continue
+			}
+			if state == "??" {
+				fresh.WriteString(name + "\x00")
+			}
+		default:
+			continue
+		}
+		changed.WriteString(name + "\x00")
+	}
+	if changed.Len() == 0 {
+		return nil
+	}
+	// --only takes working-tree content, but requires new paths in the
+	// index first. Literal NUL-delimited paths also handle spaces and globs.
+	if fresh.Len() != 0 {
+		if _, err := gitInput(ctx, root, fresh.String(), "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+			return err
+		}
 	}
 	if author == "" {
 		author = "未记录"
 	}
-	_, err = git(ctx, root, "commit", "-q", "-m", message, "--author", author+" <relay@localhost>")
+	_, err = gitInput(ctx, root, changed.String(), "commit", "--only", "-q", "-m", message, "--author", author+" <relay@localhost>", "--pathspec-from-file=-", "--pathspec-file-nul")
 	return err
+}
+
+func wikiSubdir(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// os.OpenRoot guards against escapes. Exclude links even when they point to
+// another file inside the root, and don't descend into another repository.
+func checkPage(root, name string) error {
+	dir := root
+	for _, part := range strings.Split(path.Dir(name), "/") {
+		if part == "." {
+			continue
+		}
+		dir = filepath.Join(dir, part)
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() || !wikiSubdir(dir) {
+			return ErrNotFound
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(dir, path.Base(name))); err != nil || !info.Mode().IsRegular() {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func pages(root string) ([]Page, bool, error) {
@@ -166,7 +236,7 @@ func pages(root string) ([]Page, bool, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
+			if p != root && (strings.HasPrefix(d.Name(), ".") || !wikiSubdir(p)) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -183,7 +253,11 @@ func pages(root string) ([]Page, bool, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)
-		out = append(out, Page{Path: filepath.ToSlash(rel), Size: info.Size(), Modified: info.ModTime().UTC()})
+		name := filepath.ToSlash(rel)
+		if cleaned, err := cleanPage(name); err != nil || cleaned != name {
+			return nil
+		}
+		out = append(out, Page{Path: name, Size: info.Size(), Modified: info.ModTime().UTC()})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -191,6 +265,9 @@ func pages(root string) ([]Page, bool, error) {
 }
 
 func readPage(root, page string) (string, bool, error) {
+	if err := checkPage(root, page); err != nil {
+		return "", false, err
+	}
 	dir, err := os.OpenRoot(root) // refuses paths that leave the Wiki, including through symlinks
 	if err != nil {
 		return "", false, err
@@ -204,15 +281,11 @@ func readPage(root, page string) (string, bool, error) {
 		return "", false, err
 	}
 	defer f.Close()
-	buf := make([]byte, maxFile+1)
-	n, _ := f.Read(buf)
-	for n < len(buf) {
-		m, err := f.Read(buf[n:])
-		n += m
-		if err != nil {
-			break
-		}
+	buf, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return "", false, err
 	}
+	n := len(buf)
 	truncated := n > maxFile
 	if truncated {
 		n = maxFile
@@ -221,62 +294,6 @@ func readPage(root, page string) (string, bool, error) {
 		}
 	}
 	return string(buf[:n]), truncated, nil
-}
-
-// search finds pages containing the query's words, ignoring case. Pages that
-// contain more of the words come first. Plain substring matching works for
-// Chinese, which has no spaces to split words on.
-func search(root, query string, limit int) ([]Hit, error) {
-	words := strings.Fields(strings.ToLower(query))
-	if len(words) == 0 {
-		return nil, errors.New("请输入要查找的内容")
-	}
-	if limit <= 0 || limit > 50 {
-		limit = 20
-	}
-	list, _, err := pages(root)
-	if err != nil {
-		return nil, err
-	}
-	hits := []Hit{}
-	for _, page := range list {
-		body, _, err := readPage(root, page.Path)
-		if err != nil {
-			continue
-		}
-		lower := strings.ToLower(page.Path + "\n" + body)
-		matched := 0
-		for _, word := range words {
-			if strings.Contains(lower, word) {
-				matched++
-			}
-		}
-		if matched == 0 {
-			continue
-		}
-		hit := Hit{Path: page.Path, Matches: matched}
-		best := 0
-		for i, line := range strings.Split(body, "\n") {
-			count, low := 0, strings.ToLower(line)
-			for _, word := range words {
-				if strings.Contains(low, word) {
-					count++
-				}
-			}
-			if count > best {
-				best, hit.Line, hit.Snippet = count, i+1, strings.TrimSpace(line)
-			}
-		}
-		if r := []rune(hit.Snippet); len(r) > 240 {
-			hit.Snippet = string(r[:240]) + "…"
-		}
-		hits = append(hits, hit)
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Matches > hits[j].Matches })
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits, nil
 }
 
 func history(ctx context.Context, root, page string, limit int) ([]Change, error) {
@@ -338,9 +355,11 @@ func Execute(ctx context.Context, c Call) (Result, error) {
 	switch c.Operation {
 	case "tree":
 		// Opening the Wiki is when edits made in Obsidian get recorded.
-		if err = commitPending(ctx, root, "未提交的修改", ""); err != nil {
+		if err = commitPending(ctx, root, "未提交的修改", "", ""); err != nil {
 			return result, err
 		}
+		fallthrough
+	case "preview": // Resolving citations in a conversation must be read-only.
 		result.Pages, result.Truncated, err = pages(root)
 	case "read":
 		var page string
@@ -358,7 +377,7 @@ func Execute(ctx context.Context, c Call) (Result, error) {
 				return result, err
 			}
 		}
-		if err = commitPending(ctx, root, "未提交的修改", ""); err != nil {
+		if err = commitPending(ctx, root, "未提交的修改", "", ""); err != nil {
 			return result, err
 		}
 		result.Changes, err = history(ctx, root, page, c.Limit)
@@ -391,24 +410,38 @@ func Execute(ctx context.Context, c Call) (Result, error) {
 			return result, errors.New("缺少记录标识")
 		}
 		page := path.Join(inboxDir, time.Now().UTC().Format("2006-01-02")+"-"+name+".md")
-		if err = os.MkdirAll(filepath.Join(root, inboxDir), 0o755); err != nil {
+		inbox := filepath.Join(root, inboxDir)
+		if err = os.MkdirAll(inbox, 0o755); err != nil {
 			return result, err
 		}
-		target := filepath.Join(root, filepath.FromSlash(page))
-		if _, statErr := os.Stat(target); statErr == nil {
+		if info, err := os.Lstat(inbox); err != nil || !info.IsDir() || !wikiSubdir(inbox) {
+			return result, errors.New("笔记目录必须在 Wiki 内")
+		}
+		dir, err := os.OpenRoot(root)
+		if err != nil {
+			return result, err
+		}
+		defer dir.Close()
+		f, err := dir.OpenFile(page, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if errors.Is(err, fs.ErrExist) && checkPage(root, page) == nil {
 			result.Path = page // the same note saved twice
 			return result, nil
 		}
-		if err = os.WriteFile(target, []byte(c.Body), 0o644); err != nil {
+		if err != nil {
+			return result, err
+		}
+		_, writeErr := f.WriteString(c.Body)
+		if err = errors.Join(writeErr, f.Close()); err != nil {
+			_ = dir.Remove(page)
 			return result, err
 		}
 		result.Path = page
-		err = commitPending(ctx, root, c.Message, c.Author)
+		return result, commitPending(ctx, root, c.Message, c.Author, page)
 	case "revert":
 		if !validCommit(c.Commit) {
 			return result, errors.New("无效的修改记录")
 		}
-		if err = commitPending(ctx, root, "未提交的修改", ""); err != nil {
+		if err = commitPending(ctx, root, "未提交的修改", "", ""); err != nil {
 			return result, err
 		}
 		if _, err = git(ctx, root, "revert", "--no-edit", c.Commit); err != nil {
@@ -416,7 +449,7 @@ func Execute(ctx context.Context, c Call) (Result, error) {
 			return result, errors.New("这次修改之后同一处又被改过，无法自动撤销；请在节点上手工处理")
 		}
 		// Record who undid it; git's default message names only the commit.
-		_, err = git(ctx, root, "commit", "-q", "--amend", "--no-edit", "--author", c.Author+" <relay@localhost>")
+		_, err = git(ctx, root, "commit", "-q", "--only", "--amend", "--no-edit", "--author", c.Author+" <relay@localhost>")
 	default:
 		return result, errors.New("不支持的 Wiki 操作")
 	}

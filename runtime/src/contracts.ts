@@ -12,7 +12,7 @@ export const GithubSchema = z.object({
   cli: z.string().trim().startsWith('/').min(2),
 }).strict()
 export const ProjectSchema = z.object({
-  id: Id, name: z.string().min(1).max(160), directory: z.string().startsWith('/'),
+  id: Id, name: z.string().min(1).refine(value => [...value].length <= 160), directory: z.string().startsWith('/'),
   sourceDirectory: z.string().startsWith('/').optional(),
   nodeId: Id, ownerId: ActorId, members: z.array(ActorId),
   routerModel: RouteSchema.nullable().default(null), workerModel: RouteSchema.nullable().default(null),

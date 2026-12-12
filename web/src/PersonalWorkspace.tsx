@@ -14,7 +14,9 @@ import { AccessDecision } from "./NodeAccess";
 import { Button } from "./ui/Button";
 import { Select } from "./ui/Select";
 import { FeedbackPopover } from "./ui/FeedbackPopover";
-import { SettingsDialog, HostSelector } from "./Connections";
+import { SettingsDialog, hostChoices, useConnections } from "./Connections";
+import { assistantSetup } from "./SetupGuide";
+import { AppLink } from "./ui/AppLink";
 import { ProductConversation } from "./ProductConversation";
 import {
   completeOperation,
@@ -42,6 +44,19 @@ export type PersonalRoute = {
   conversation?: string;
   section?: string;
 };
+
+function useSharedChatNodes(project?: string) {
+  const result = useResource<{ nodes: Schema["ProjectNode"][] }>(
+    project ? `/api/projects/${enc(project)}/nodes` : undefined, 5000, ["nodes"],
+  );
+  // A primary binding predating explicit shares is imported on first use.
+  // The control host stays owner-only even when visible to project members.
+  const nodes = (result.data?.nodes || []).filter(node =>
+    node.id !== "local" && !node.owned && node.ready && node.chatAllowed !== false &&
+    (node.share ? node.share.state === "active" && !node.share.requireApproval : node.primary),
+  );
+  return { ...result, nodes };
+}
 // The first sentence of a notification, without internal ids or machine paths.
 function inboxLine(text: string) {
   const first = text.replace(/`/g, "").trim().split(/(?<=[。！？!?])\s*/)[0] || text;
@@ -51,6 +66,7 @@ function inboxLine(text: string) {
 
 export function PersonalWorkspace({
   actorId,
+  owner,
   scope,
   projects,
   route,
@@ -60,6 +76,7 @@ export function PersonalWorkspace({
   onCollapse,
 }: {
   actorId: string;
+  owner: boolean;
   scope: WorkspaceScopeData;
   projects: ProductProject[];
   route: PersonalRoute;
@@ -96,10 +113,35 @@ export function PersonalWorkspace({
   const [dialog, setDialog] = useState<"chat" | "">("");
   const [name, setName] = useState(""),
     [projectId, setProjectId] = useState(""),
-    [nodeId, setNodeId] = useState("local"),
+    [selectedNode, setSelectedNode] = useState(""),
     [directory, setDirectory] = useState("");
   const op = useOperation();
   const section = ["chat", "memory", "inbox"].includes(route.section || "") ? route.section! : "chat";
+  const config = useConnections();
+  const own = hostChoices(config.data, owner, actorId).filter(node => node.ready);
+  const ownIds = new Set(own.map(node => node.id));
+  const context = conversation.data?.kind === "chat" ? conversation.data.context : undefined;
+  const currentNode = context?.nodeId || "local";
+  const existingShare = useSharedChatNodes(context && !ownIds.has(currentNode) ? context.projectId : undefined);
+  const work = config.data && assistantSetup(config.data, actorId, owner);
+  const checking = "正在确认工作节点…";
+  const sendBlocked = config.error || existingShare.error ? "节点暂不可读取，请重试。" : !config.data ? checking :
+    conversation.data?.kind === "assistant" ? work?.message :
+    context && !ownIds.has(currentNode) && !existingShare.nodes.some(node => node.id === currentNode)
+      ? context.projectId && !existingShare.data && !existingShare.error ? checking
+        : "这个会话的节点暂不可用。你可以查看历史，或选择其他节点新建会话。" : undefined;
+  const project = projects.find(item => item.id === projectId);
+  const shared = useSharedChatNodes(dialog ? projectId : undefined);
+  const choices = [...own, ...shared.nodes.map(node => ({ id: node.id, label: `${node.name} · 项目共享` }))];
+  const preferred = project ? project.node_id || "local" : config.data?.work_node || (owner ? "local" : "");
+  const nodeId = choices.find(item => item.id === (selectedNode || preferred))?.id || "";
+  const chatHint = config.error || shared.error ? "节点暂不可读取，请重试。" :
+    !config.data || projectId && !shared.data ? checking :
+    nodeId ? "会话仅你可见。助手会在所选节点上工作。" :
+    choices.length ? "请选择这次会话使用的节点。" :
+    projectId ? "该项目没有可直接使用的节点。需申请的节点不能用于私人会话。" :
+    "请先接入自己的节点，或选择有可用共享节点的项目。";
+  const canCreate = !!name.trim() && !!nodeId && !config.error && !shared.error && (!projectId || !!shared.data) && !op.busy;
   const [chatQuery, setChatQuery] = useState("");
   const [chatSearchExpanded, setChatSearchExpanded] = useState(false);
   const chatSearchRoot = useRef<HTMLDivElement>(null);
@@ -133,6 +175,7 @@ export function PersonalWorkspace({
   const navigate = (value: PersonalRoute) =>
     onNavigate({ workspace: workspace?.id, ...value });
   async function save() {
+    if (!canCreate) return;
     const value = await op.run(
       async () => {
         if (dialog === "chat") {
@@ -177,11 +220,13 @@ export function PersonalWorkspace({
           variant="plain"
           className={sidebar.newSession}
           disabled={!workspace}
+          title="换个话题，保留原对话"
           onClick={() => {
             setName("");
             setProjectId("");
-            setNodeId("local");
+            setSelectedNode("");
             setDirectory("");
+            op.clear();
             setDialog("chat");
           }}
         >
@@ -286,6 +331,7 @@ export function PersonalWorkspace({
                 key={conversation.data.id}
                 conversation={conversation.data}
                 actorId={actorId}
+                sendBlocked={sendBlocked}
                 onTask={onTask}
                 archiveProjects={projects}
                 onRefresh={() => { conversation.refresh(); chats.refresh(); }}
@@ -355,11 +401,8 @@ export function PersonalWorkspace({
                       value={projectId}
                       onValueChange={(id) => {
                         setProjectId(id);
-                        const p = projects.find((p) => p.id === id);
-                        if (p) {
-                          setNodeId(p.node_id || "local");
-                          setDirectory(p.path || "");
-                        }
+                        setSelectedNode("");
+                        setDirectory(projects.find(item => item.id === id)?.path || "");
                       }}
                     >
                       <option value="">不关联项目</option>
@@ -372,8 +415,18 @@ export function PersonalWorkspace({
                   </label>
                   <label>
                     起始节点
-                    <HostSelector value={nodeId} onChange={setNodeId} />
+                    <Select aria-label="起始节点" aria-describedby="chat-node-hint" value={nodeId}
+                      onValueChange={id => { if (id) setSelectedNode(id); }} disabled={!choices.length}>
+                      <option value="" disabled>{choices.length ? "请选择节点" : "暂无可用节点"}</option>
+                      {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+                    </Select>
                   </label>
+                  <div className="field-hint chat-node-hint" id="chat-node-hint" role="status">
+                    {chatHint}{" "}
+                    {config.error || shared.error
+                      ? <Button type="button" variant="plain" className="text-button" onClick={() => { config.refresh(); shared.refresh(); }}>重试</Button>
+                      : !choices.length && chatHint !== checking && <AppLink href="?view=nodes">去节点</AppLink>}
+                  </div>
                   <label>
                     起始工作目录
                     <input
@@ -394,7 +447,7 @@ export function PersonalWorkspace({
               <Button
                 className="button primary"
                 type="submit"
-                disabled={op.busy}
+                disabled={!canCreate}
               >
                 保存
               </Button>
@@ -411,6 +464,8 @@ export function PersonalWorkspace({
           label="个人空间反馈"
           className="product-feedback"
           items={[
+            ...((config.error || existingShare.error) && section === "chat" ? [{ id: "nodes", message: "节点暂不可读取。", tone: "error" as const,
+              actions: <Button type="button" onClick={() => { config.refresh(); existingShare.refresh(); }}>重试</Button> }] : []),
             ...(op.feedback ? [{ id: "action", ...op.feedback }] : []),
             ...[chats.error, conversation.error]
               .filter(Boolean)

@@ -51,6 +51,11 @@ export class Nodes {
   private readonly removed = new Set<string>()
   constructor(private readonly ctx: Context, readonly configs: NodeConfig[]) {}
   get(id: string) { return this.configs.find(node => node.id === id) }
+  registered(id: string, host: string) {
+    const node = this.get(id)
+    return !!node && this.nodeDisposers.has(id) && !this.additions.has(id) &&
+      !this.removed.has(id) && nodeSSHHost(node.ssh.host) === nodeSSHHost(host)
+  }
   workTools(agent: Agent, id: string): string[] {
     const node = this.get(id)
     if (!node) return []

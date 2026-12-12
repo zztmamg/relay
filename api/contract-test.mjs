@@ -12,12 +12,18 @@ const dir = await mkdtemp(join(tmpdir(), 'relay-api-contract-'))
 const runtime = process.argv.includes('--runtime')
 try {
   const capture = join(dir, 'responses.json')
-  const go = spawnSync('go', ['test', './internal/httpapi', '-run', runtime ? '^TestSuperagentProductIntegration$' : '^TestProductOpenAPIContract$', '-count=1', '-timeout=12m'], {
+  const testName = runtime ? 'TestSuperagentProductIntegration' : 'TestProductOpenAPIContract'
+  const go = spawnSync('go', ['test', './internal/httpapi', '-run', `^${testName}$`, '-count=1', '-timeout=12m'], {
     cwd: root, env: { ...process.env, ...(runtime ? { RELAY_DSH_INTEGRATION: '1', RELAY_API_RUNTIME_CONTRACT_CAPTURE: capture } : { RELAY_API_CONTRACT_CAPTURE: capture }) }, encoding: 'utf8', timeout: runtime ? 720000 : 120000,
   })
+  if (go.error) throw go.error
   if (go.status !== 0) throw new Error(go.stdout + go.stderr)
   const doc = load(await readFile(new URL('openapi.yaml', import.meta.url), 'utf8'))
-  const rows = JSON.parse(await readFile(capture, 'utf8'))
+  const rows = JSON.parse(await readFile(capture, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') throw new Error(`${testName} did not export HTTP responses. Check for a missing or skipped test.`)
+    throw error
+  }))
+  if (!Array.isArray(rows) || !rows.length) throw new Error(`${testName} exported no HTTP responses`)
   const ajv = new Ajv2020({ strict: false, allErrors: true, validateFormats: false })
   const ref = value => value?.$ref ? value.$ref.slice(2).split('/').reduce((node, key) => node[key], doc) : value
   let checks = 0

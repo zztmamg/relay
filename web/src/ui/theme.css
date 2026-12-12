@@ -4,7 +4,7 @@
  --font-16:16px; --font-17:17px; --font-18:18px; --font-19:19px;
  --font-20:20px; --font-21:21px; --font-23:23px; --font-24:24px;
  --font-25:25px; --font-26:26px; --font-27:27px; --font-32:32px; --font-40:40px;
- --ink:#292a27; --muted:#8c8d85; --muted-strong:#6c6d65;
+ --ink:#292a27; --muted:#62645c; --muted-strong:#55574f;
  --line:#e5e5df; --line-soft:#eeeee8; --surface:#fff;
  --border:var(--line); --text-muted:var(--muted-strong);
  /* Preserve Relay's existing warm background and green accent palette. */
@@ -215,7 +215,7 @@ label > .ui-select,.form-columns .ui-select { width:100%; }
  padding:9px 11px;
  line-height:1.5;
 }
-input::placeholder,textarea::placeholder { color:var(--muted); }
+input::placeholder,textarea::placeholder { color:var(--muted); opacity:1; }
 input[type="number"] { appearance:textfield; }
 input::-webkit-inner-spin-button,input::-webkit-outer-spin-button { appearance:none; margin:0; }
 .workspace-shell input[type="checkbox"],.workspace-shell input[type="radio"] {

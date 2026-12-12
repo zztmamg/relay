@@ -186,26 +186,6 @@ func CreateGroup(ctx context.Context, store *localconfig.Store, run Runner, id, 
 	}
 	return j, nil
 }
-func containsValue(v any, key, value string) bool {
-	switch x := v.(type) {
-	case map[string]any:
-		if x[key] == value {
-			return true
-		}
-		for _, c := range x {
-			if containsValue(c, key, value) {
-				return true
-			}
-		}
-	case []any:
-		for _, c := range x {
-			if containsValue(c, key, value) {
-				return true
-			}
-		}
-	}
-	return false
-}
 func CheckedDoctor(ctx context.Context, store *localconfig.Store, run Runner) Report {
 	r := Doctor(ctx, store.DingTalk(), run)
 	// Current permission probes are authoritative. Historical delivery receipts

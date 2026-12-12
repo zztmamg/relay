@@ -3,7 +3,8 @@ import { KeyRound, Sparkles, UserRound } from "lucide-react";
 import { Button } from "./ui/Button";
 import { request } from "./api";
 import { CopyText } from "./Conversation";
-import { HostSelector } from "./Connections";
+import { hostChoices, HostSelector, useConnections } from "./Connections";
+import { AppLink } from "./ui/AppLink";
 import type { IdentityLink } from "./IdentityLinks";
 import "./account.css";
 
@@ -13,7 +14,7 @@ type Invite = { id: string; accountId?: string; expiresAt: string };
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
-// One fixed-height line under a form. It is always present, so a message
+// Fixed room under a form. It is always present, so a message
 // appearing or clearing never moves the fields or the submit button.
 function Status({ error, note }: { error?: string; note?: string }) {
   return <p className={`account-status${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>{error || note || " "}</p>;
@@ -169,24 +170,35 @@ export function BindDialog({ token, actor, onDone }: { token: string; actor: Act
 
 // Where this person's assistant writes files and runs commands.
 function WorkNodeForm({ owner, actorId, current, onSaved }: { owner: boolean; actorId: string; current: string; onSaved: () => void }) {
+  const config = useConnections();
+  const available = hostChoices(config.data, owner, actorId).filter(node => node.ready);
   const [node, setNode] = useState(current || (owner ? "local" : ""));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const canSave = available.some(item => item.id === node) && !config.error && !busy && node !== current;
   useEffect(() => { setNode(current || (owner ? "local" : "")); }, [current, owner]);
   async function save() {
+    if (!canSave) return;
     setBusy(true); setError(""); setNote("");
     try {
       await request("/api/account/work-node", { method: "PUT", body: JSON.stringify({ nodeId: node }) });
       setNote("已保存。新的个人助手会话会在这台机器上工作。");
+      config.refresh();
       onSaved();
     } catch (e) { setError(message(e, "保存失败")); } finally { setBusy(false); }
   }
   return (
     <div className="account-form">
       <label>个人助手在哪台机器上工作<HostSelector value={node} onChange={setNode} includeLocal={owner} ownedBy={actorId} /></label>
-      {!current && !owner && <p className="account-hint">还没有选择。没有节点时，个人助手只能回答和写草稿，不能运行代码。</p>}
-      <div className="account-actions"><Button type="button" variant="primary" disabled={busy || !node || node === current} onClick={() => void save()}>{busy ? "正在保存…" : "保存"}</Button></div>
+      <div className="account-hint account-work-hint" role="status">
+        {config.error ? <>节点暂不可读取。<Button variant="plain" className="text-button" type="button" onClick={config.refresh}>重试</Button></> :
+          !config.data ? "正在读取节点…" :
+          !available.length ? <>个人助手暂时无法回复。请到<AppLink href="?view=nodes">节点与主机</AppLink>接入或检查自己的节点。</> :
+          !available.some(item => item.id === current) ? "请先选择并保存自己的工作节点，个人助手才能回复。" :
+          "切换工作节点后，各工作空间的个人助手都会开启新会话。"}
+      </div>
+      <div className="account-actions"><Button type="button" variant="primary" disabled={!canSave} onClick={() => void save()}>{busy ? "正在保存…" : "保存"}</Button></div>
       <Status error={error} note={note} />
     </div>
   );

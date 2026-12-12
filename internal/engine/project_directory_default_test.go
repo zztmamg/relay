@@ -59,6 +59,8 @@ func TestProductProjectDirectories(t *testing.T) {
 		{"six", "not-configured", "/work", ""},
 		{"seven", "local", "relative", ""},
 		{"eight", "local", "/", ""},
+		{"-bad-id", "local", "/work", ""},
+		{"_bad-id", "local", "/work", ""},
 	} {
 		p, err := create(tc.id, tc.node, tc.dir)
 		if p.Path != tc.want || (err != nil) != (tc.want == "") {

@@ -1,6 +1,20 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import { publicEventPage, publicEventText } from './transcript.ts'
+
+// A pending DSH header may be visible before its first JSONL log. Reconcile
+// that live Router only, once, retaining the caller's cursor. A missing log
+// must never look like an empty conversation or cause redelivery of a prompt.
+export async function projectSessionPage(ctx: Context, router: string, id: string, after: number, limit: number) {
+  try { return await sessionPage(ctx, id, after, limit) }
+  catch (error) {
+    if (!(error instanceof SessionPersistenceNotFoundError) || error.sessionId !== id ||
+        id !== router || !ctx.agents.get(id as SessionId)) throw error
+    await ctx.sessionPersistence.flush()
+    return sessionPage(ctx, id, after, limit)
+  }
+}
 
 // Read forward from the durable cursor. Opening a conversation or expanding
 // a tool result must not deserialize its entire session on every request.
