@@ -15,6 +15,12 @@ export function publicContent(content: readonly ContentBlock[]) {
   })
 }
 
+// A Worker may prepare a private request for one person. The shared
+// transcript must not expose the draft's reason or its source trigger.
+function publicToolArgs(call: { name: string; arguments: unknown }) {
+  return call.name === 'relay_node_access' ? '{}' : call.arguments
+}
+
 // The UI never receives request headers, reasoning streams or hidden history.
 // Full public text remains readable through the upstream resource pager.
 export function publicEvents(events: readonly SessionEvent[]) {
@@ -24,12 +30,12 @@ export function publicEvents(events: readonly SessionEvent[]) {
       case 'user/message': return [{ ...base, data: { role: 'user', content: publicContent(event.data.content) } }]
       case 'assistant/message': return [{ ...base, data: { role: 'assistant', phase: event.data.message.content.some(block=>block.type==='tool-call') ? 'progress' : 'answer', content: publicContent(event.data.message.content), model: event.data.message.source?.kind==='model'?{provider:event.data.message.source.provider,model:event.data.message.source.model}:undefined, interrupted: event.data.interrupted,
         ...(event.data.usage ? { usage: event.data.usage } : {}) } }]
-      case 'tool/call': return [{ ...base, data: { callId: event.data.callId, name: event.data.name, arguments: event.data.arguments } }]
+      case 'tool/call': return [{ ...base, data: { callId: event.data.callId, name: event.data.name, arguments: publicToolArgs(event.data) } }]
       case 'tool/result': return [{ ...base, data: { callId: event.data.message.toolCallId, content: publicContent(event.data.message.content), isError: event.data.message.isError, error: event.data.error?.reason } }]
       case 'tool/ptc-dispatch-start': return [{ ...base, data: { callId: event.data.subCallId, parentCallId: event.data.parentCallId,
-        rootCallId: event.data.rootCallId, name: event.data.name, arguments: event.data.arguments } }]
+        rootCallId: event.data.rootCallId, name: event.data.name, arguments: publicToolArgs(event.data) } }]
       case 'tool/ptc-dispatch': return [{ ...base, data: { callId: event.data.subCallId, parentCallId: event.data.parentCallId,
-        rootCallId: event.data.rootCallId, name: event.data.name, arguments: event.data.arguments,
+        rootCallId: event.data.rootCallId, name: event.data.name, arguments: publicToolArgs(event.data),
         content: publicContent(event.data.content), isError: event.data.isError, error: event.data.error?.reason } }]
       case 'subagent/catalog': return [{ ...base, data: { childId: event.data.childId, label: event.data.label, mode: event.data.mode } }]
       case 'job/registered': return [{ ...base, data: { jobId: event.data.jobId, owner: event.data.owner, name: event.data.kind, label: event.data.label,

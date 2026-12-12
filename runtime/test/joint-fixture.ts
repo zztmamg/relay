@@ -49,7 +49,9 @@ class JointFixture extends LlmAdapter {
       const acceptance = part === 'verify' ? '实际读取 alpha-v1 与 beta-v1 并验证契约一致' : `写入并读回 ${part}-v1 契约`
       if (!has('plan')) call = { id: 'plan', name: 'relay_plan', args: { goal: 'Joint ' + part, scope: directory,
         acceptance: [acceptance], steps: ['等待批准', acceptance], completionTarget: part === 'verify' ? '联合验证结果' : `${part}-v1 文件` } }
-      else if (history.includes('Relay 平台已记录人工批准')) {
+      else if (part === 'alpha' && !has('await-approval') && !history.includes('Relay 平台已记录人工批准')) {
+        call = { id: 'await-approval', name: 'orchestrator_report', args: { state: 'blocked', summary: '等待人工批准方案' } }
+      } else if (history.includes('Relay 平台已记录人工批准')) {
         const code = part === 'verify'
           ? `const fs = require('fs'), assert = require('assert/strict'); const a = JSON.parse(fs.readFileSync(${JSON.stringify(directory + '/alpha.json')})), b = JSON.parse(fs.readFileSync(${JSON.stringify(directory + '/beta.json')})); assert.equal(a.version,'alpha-v1'); assert.equal(b.version,'beta-v1'); assert.equal(a.contract,b.contract); console.log('JOINT_MATCH',a.version,b.version);`
           : `const fs = require('fs'); const path = ${JSON.stringify(directory + '/' + part + '.json')}; fs.writeFileSync(path, JSON.stringify({version:'${part}-v1',contract:'widgets/1'})); console.log(fs.readFileSync(path,'utf8'));`

@@ -114,12 +114,13 @@ func (s *Server) productNodeShares(w http.ResponseWriter, r *http.Request, actor
 			}
 		}
 		var in struct {
-			ExpectedVersion int `json:"expectedVersion"`
+			ExpectedVersion int  `json:"expectedVersion"`
+			RequireApproval bool `json:"requireApproval"`
 		}
 		if !productBody(w, r, &in) {
 			return
 		}
-		v, err := s.e.SaveNodeShare(r.Context(), actor, p[1], p[3], owner, in.ExpectedVersion, len(p) == 5)
+		v, err := s.e.SaveNodeShareMode(r.Context(), actor, p[1], p[3], owner, in.ExpectedVersion, len(p) == 5, in.RequireApproval)
 		s.productResult(w, v, err)
 		return
 	}

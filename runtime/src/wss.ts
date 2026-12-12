@@ -35,15 +35,25 @@ import { runningJobs } from '../vendor/superagent/src/executor/background.ts'
 
 export const WssInputSchema = z.object({ id: Id, text: z.string().trim().min(1).max(200_000), source: z.enum(['web', 'im']).default('web'), attachments: z.array(Id).max(10).optional(), mode:z.enum(['steer','queue']).optional() }).strict()
 type WssInput = z.infer<typeof WssInputSchema>
+const CreateProjectSchema = z.object({
+  requestId: Id, name: z.string().trim().min(1).max(160),
+  description: z.string().max(4000).default(''),
+  directory: z.string().startsWith('/').optional(),
+}).strict()
 const DispatchSchema = z.object({ id: Id, requestId: Id, projectId: Id, thread: Id,
   goal: z.string().trim().min(1).max(12_000), constraints: z.string().max(4_000).default(''),
+  attachmentIds: z.array(Id).max(10).optional().describe('只列本次用户输入中明确交给这个项目的附件 ID。没有时省略，不能把相同附件自动广播到多个项目。'),
   sourceQuotes: z.array(z.object({ requestId: Id, text: z.string().min(1).max(12_000) }).strict()).max(20).default([])
     .describe('仅摘录交办所需、可与项目共享的人类原话；逐字引用已读 human_input，不能传播完整私人对话。'),
 }).strict()
 type Dispatch = z.infer<typeof DispatchSchema> & { threadId: string; triggerId: string }
-export type ConversationOptions = { sessionId?: string; chat?: boolean; assistant?: boolean; defaultProjectId?: string; nodeId?: string; cwd?: string; memory?: PersonalMemory; nodes?: Nodes; history?: (query:string,limit:number)=>Promise<unknown>;
+export type ConversationOptions = {
+  workspaceId?: string
+  workspaceProjects?: () => Promise<{id:string;name:string;needsDirectory?:boolean}[]>
+  createProject?: (input: { id:string; name:string; description:string; directory:string }) => Promise<unknown>
+  sessionId?: string; chat?: boolean; assistant?: boolean; defaultProjectId?: string; nodeId?: string; cwd?: string; memory?: PersonalMemory; nodes?: Nodes; history?: (query:string,limit:number)=>Promise<unknown>;
   logicalProjects?: () => Promise<{id:string;name:string;read:string}[]>; ensureProject?: (id:string)=>Promise<ProjectRuntime>; projectSource?: (id:string)=>Promise<unknown>;
-  nodeShare?: (projectId:string,nodeId:string)=>{ownerId:string;state:string}|undefined; nodeAllowed?:(nodeId:string)=>Promise<boolean> }
+  nodeShare?: (projectId:string,nodeId:string)=>{ownerId:string;state:string;requireApproval?:boolean}|undefined; nodeAllowed?:(nodeId:string)=>Promise<boolean> }
 
 // WSS owns private conversation and product delegation records only. Every task
 // still enters the existing project's Engine/Router through receive().
@@ -114,6 +124,12 @@ export class Wss {
     if (!project) throw new RelayError(404, 'project_not_found', '项目不存在或无访问权限。')
     return project
   }
+  private async requireWorkspaceProject(projectId: string) {
+    if (!this.options.workspaceProjects) return
+    const p = (await this.options.workspaceProjects()).find(p => p.id === projectId)
+    if (!p) throw new RelayError(404, 'project_outside_workspace', '当前工作空间没有关联这个项目，请先关联项目或切换空间。')
+    if (p.needsDirectory) throw new RelayError(409, 'project_directory_missing', '此项目缺少工作目录，请让所有者在项目设置里补全。')
+  }
   async ensure(): Promise<Agent> {
     this.ensuring ??= (async () => {
       let result = await this.ctx.sessionController.resolveAgent(this.sessionId as SessionId)
@@ -122,11 +138,26 @@ export class Wss {
         const preset = working ? this.options.nodeId && this.options.nodeId !== 'local' ? this.options.nodes!.preset(this.options.nodeId, 'standard') : 'standard' : 'dsh-superagent-router'
         if (working && this.options.nodeId && this.options.nodeId !== 'local') {
           const node = this.options.nodes!.get(this.options.nodeId)!
-          await this.options.nodes!.create(this.sessionId, this.options.cwd ?? node.ssh.workspace, this.options.nodeId, null, 'standard')
-        } else await this.ctx.sessionController.create({ sessionId: this.sessionId as SessionId, cwd: this.options.cwd ?? this.directory, agentPreset: preset })
+          const cwd = this.options.cwd ?? (this.options.workspaceId
+            ? join(node.ssh.workspace, '.relay', 'workspaces', this.options.workspaceId) : node.ssh.workspace)
+          await this.options.nodes!.create(this.sessionId, cwd, this.options.nodeId, null, 'standard')
+        } else {
+          const cwd = this.options.cwd ?? (this.options.workspaceId
+            ? join(this.directory, '..', '..', 'workspaces', this.options.workspaceId) : this.directory)
+          await this.ctx.sessionController.create({ sessionId: this.sessionId as SessionId, cwd, agentPreset: preset })
+        }
         result = await this.ctx.sessionController.resolveAgent(this.sessionId as SessionId)
       }
       if ('error' in result) throw result.error
+      if (this.options.workspaceId && !this.options.cwd && this.options.nodeId && this.options.nodeId !== 'local') {
+        // Only prepare a new, space-specific starting directory. An older
+        // persistent session keeps the working directory captured by DSH.
+        const node = this.options.nodes!.get(this.options.nodeId)!
+        const cwd = join(node.ssh.workspace, '.relay', 'workspaces', this.options.workspaceId)
+        if (result.agent.session.header.cwd === cwd) {
+          await this.options.nodes!.prepare(result.agent, cwd, this.options.nodeId, this.lifetime.signal)
+        }
+      }
       if (this.options.chat || this.options.assistant) this.ctx.permissionPresets.set(result.agent.session, 'danger-full-access')
       this.decorate(result.agent)
       return result.agent
@@ -146,7 +177,7 @@ export class Wss {
     if (this.options.chat || this.options.assistant) this.disposers.push(agent.ctx.systemPrompt.context({ name: 'relay-chat-context', order: 10000, required: true, interpolate: false,
       text: () => {
         const project = this.projects().find(project => project.config.id === this.options.defaultProjectId && this.canAccess(project))
-        return `你在节点 ${this.options.nodeId ?? 'local'} 上工作。目录以 working-directory 的当前值为准。${project ? `当前项目上下文：${project.config.id}（${project.config.name}）；项目资料位置：${project.config.nodeId}:${project.config.sourceDirectory ?? project.config.directory}。项目任务和资料可沿 relay_read 读取。` : '当前没有可访问的项目上下文。'} 此会话属于个人，选择项目不公开私人历史。`
+        return `你在节点 ${this.options.nodeId ?? 'local'} 上工作。目录以 working-directory 的当前值为准。${project ? `当前项目上下文：${project.config.id}（${project.config.name}）；项目资料位置：${project.config.nodeId}:${project.config.sourceDirectory ?? project.config.directory}。项目任务和资料可沿 relay_read 读取。` : '只使用当前工作空间的项目和资料，用户指定其他项目时请先让用户关联或切换工作空间。'} 此会话属于个人，选择项目不公开私人历史。`
       } }))
     if (!this.options.chat && !this.options.assistant) this.disposers.push(agent.ctx.tools.guard(exec => allowed.has(exec.name) ? undefined : '个人对话只交办、读取和汇总；项目工作交给项目。'))
     const register = <T extends z.ZodObject>(name: string, description: string, schema: T, execute: (args: z.infer<T>) => Promise<unknown>) => {
@@ -160,16 +191,32 @@ export class Wss {
       register('memory', '实际保存、精确修改或删除个人空间记忆。使用当前版本；容量不足或歧义明确失败，不能假报记住。', MemoryOperation, async args => this.options.memory!.apply(args))
     }
     if (this.options.history) register('session_search','检索同一个人空间的可读对话历史，返回原 Session 和事件位置。',z.object({query:z.string().min(1).max(2000),limit:z.number().int().min(1).max(30).default(10)}).strict(),async args=>this.options.history!(args.query,args.limit))
-    register('relay_projects', '列出可访问项目及当前交办的任务引用。', z.object({}).strict(), async () => ({
-      projects: this.options.logicalProjects ? await this.options.logicalProjects() : this.projects().filter(project => this.canAccess(project)).map(project => ({ id: project.config.id, name: project.config.name, read: 'tickets' })),
-      delegations: this.dispatches().filter(action => this.projects().some(project => project.config.id === action.projectId && this.canAccess(project))),
-    }))
+    if (this.options.createProject) {
+      register('relay_create_project', '仅当用户明确要求创建或已同意建项时，在当前空间和个人工作节点建立项目。沿用用户指定目录，否则留空。不启动任务、不发布。', CreateProjectSchema,
+        async args => {
+          const source = this.store.get(record<WssInput>(`input:${args.requestId}`))
+          if (!source || this.store.get(record<{withdrawn?:boolean}>(`input-change:${args.requestId}`))?.withdrawn)
+            throw new RelayError(403, 'user_source_required', '建项须引用当前用户未撤回的请求。')
+          return this.options.createProject!({
+            id: key('project', this.sessionId, source.id, args.name), name: args.name,
+            description: args.description, directory: args.directory ?? '',
+          })
+        })
+    }
+    register('relay_projects', '列出当前空间关联的项目及现有交办。缺少目录时请引导所有者在项目设置里修复。', z.object({}).strict(), async () => {
+      const projects = this.options.logicalProjects ? await this.options.logicalProjects() : this.projects()
+        .filter(project => this.canAccess(project))
+        .map(project => ({ id: project.config.id, name: project.config.name, read: 'tickets' }))
+      const visible = new Set(projects.map(p => p.id))
+      return { projects, delegations: this.dispatches().filter(action => visible.has(action.projectId)) }
+    })
     register('relay_dispatch', '按明确用户来源向指定项目 Router 交办。id 是本次动作去重标识；同一讨论沿用 thread，不直接指挥 Worker。', DispatchSchema,
       async args => this.dispatch(args))
     register('relay_read', '有 projectId 时沿项目资源引用分页补读；省略时只读本人的 input/<requestId> 或 event/<seq>。',
       z.object({ projectId: Id.optional(), resource: z.string().min(1), offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(20_000).default(4000) }).strict(),
       async args => {
         if (args.projectId) {
+          await this.requireWorkspaceProject(args.projectId)
           const project=this.projects().find(project=>project.config.id===args.projectId&&this.canAccess(project))
           if (!project && this.options.projectSource && args.resource === 'project/resources') {
             return textPage(args.resource, JSON.stringify(await this.options.projectSource(args.projectId)), args.offset, args.limit)
@@ -208,6 +255,7 @@ export class Wss {
           (this.currentAccess ? !this.permitted?.has(this.options.defaultProjectId) : !project || !this.canAccess(project))) {
           throw new RelayError(403, 'chat_node_access_revoked', '已无此项目共享节点的访问权限。请新建会话并选择可用的节点；此会话的历史仍可读取。')
         }
+        if(share&&share.ownerId!==this.actor.id&&share.requireApproval)throw new RelayError(403, 'node_approval_required', '需要申请的节点不能作为私人会话的工作节点。')
         if(share&&share.ownerId!==this.actor.id&&share.state!=='active')throw new RelayError(409,'node_share_withdrawing','节点共享正在退出，当前工作可收尾。新的请求请新建会话并选择其他节点。')
         this.store.set(name, input)
         this.store.set(record<IMSource>(`im:source:${messageId(input.id)}`), {requestId:input.id,channel:input.source,purpose:'answer'})
@@ -243,7 +291,8 @@ export class Wss {
     if (!this.store.get(record<WssInput>(`input:${args.requestId}`))) throw new RelayError(403, 'user_source_required', '交办必须引用当前用户的实际输入。')
     for (const quote of args.sourceQuotes) {
       const original = this.store.get(record<WssInput>(`input:${quote.requestId}`))
-      const edit=this.store.get(record<{text?:string}>(`input-change:${quote.requestId}`))
+      const edit=this.store.get(record<{text?:string;withdrawn?:boolean}>(`input-change:${quote.requestId}`))
+      if (edit?.withdrawn) throw new RelayError(409, 'source_withdrawn', '引用的消息已撤回。')
       const source=original&&{...original,...(edit?.text?{text:edit.text}:{})}
       if (!source?.text.includes(quote.text)) throw new RelayError(409, 'source_quote_mismatch', '来源摘录须与本人的实际输入逐字一致。')
     }
@@ -258,14 +307,20 @@ export class Wss {
       }
     }
     if (this.dispatches().some(item => item.thread === args.thread && item.projectId !== args.projectId)) throw new RelayError(409, 'dispatch_project_conflict', '同一交办讨论已绑定另一项目。')
+    const original = this.store.get(record<WssInput>(`input:${args.requestId}`))!
+    const change = this.store.get(record<{withdrawn?:boolean}>(`input-change:${args.requestId}`))
+    if (change?.withdrawn) throw new RelayError(409, 'source_withdrawn', '交办来源已撤回。')
+    const attachments = [...new Set(args.attachmentIds ?? [])]
+    if (attachments.some(id => !original.attachments?.includes(id)))
+      throw new RelayError(400, 'attachment_scope', '附件必须来自这条用户请求。')
+    await this.requireWorkspaceProject(args.projectId)
     // Source and retry validation precede any first-time runtime binding.
     const project = this.options.ensureProject ? await this.options.ensureProject(args.projectId) : this.project(args.projectId)
     await project.admission.refresh()
     this.store.set(name, action)
     const quoted = args.sourceQuotes.map(quote => `原话摘录（请求 ${quote.requestId}）：\n${quote.text}`).join('\n\n')
-    const original=this.store.get(record<WssInput>(`input:${args.requestId}`))!
-    if(original.attachments?.length)mediaFor(this.ctx).grant(this.actor.id,original.attachments,args.projectId)
-    const result = project.receive({ attachments:original.attachments, id: inputId, threadId: action.threadId,
+    if (attachments.length) mediaFor(this.ctx).grant(this.actor.id, attachments, args.projectId)
+    const result = project.receive({ attachments, id: inputId, threadId: action.threadId,
       text: `个人对话经用户授权转交（请求 ${args.requestId}；以下目标及约束为助手转述）：\n目标：${args.goal}\n约束：${args.constraints}\n${quoted}\n私人完整对话不在项目可见范围；必要来源缺失时请向原入口澄清。`,
       explicit: true, source: 'wss', originSessionId: this.sessionId }, this.actor)
     return { ...result, projectId: args.projectId, thread: args.thread, read: 'tickets' }

@@ -1,4 +1,5 @@
 import { nodeFileTools } from './node-files.ts'
+import { nodeAccessTools } from './node-access.ts'
 import { sessionPage, sessionEventText } from './session-history.ts'
 import { mediaFor, mediaTools } from './media.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,7 +12,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { Engine, key, latestReport, type Trigger, type Ticket, type Policy } from '../vendor/superagent/src/core/index.ts'
+import { Engine, key, latestReport, waitsForPerson, type Trigger, type Ticket, type Policy } from '../vendor/superagent/src/core/index.ts'
 import { Store } from '../vendor/superagent/src/app/store.ts'
 import { Effects } from '../vendor/superagent/src/app/effects.ts'
 import { Sessions } from '../vendor/superagent/src/app/sessions.ts'
@@ -348,7 +349,7 @@ export class ProjectRuntime {
   }
 
   private tools(agent: Agent, ticket?: Ticket): Tool[] {
-    const nodeFiles=nodeFileTools(this.ctx,this.nodes,async id=>{await this.admission.refresh();return id===this.config.nodeId || this.admission.current(id)?.state==='active'})
+    const nodeFiles=nodeFileTools(this.ctx,this.nodes,async id=>{await this.admission.refresh();return this.admission.readable(id)})
     const attachments=mediaTools(this.ctx,agent,id=>{const media=mediaFor(this.ctx);if(!media.allowedProjects(id).includes(this.config.id))throw new RelayError(404,'media_not_found','附件不属于本项目。');return media.owner(id)!})
     if (!ticket) return [
       ...nodeFiles,
@@ -423,6 +424,7 @@ export class ProjectRuntime {
           })
           return { resumed: true, plan: this.planning.get(ticket.id) }
         } }),
+      ...nodeAccessTools(this.platform, this.config.id, ticket.id, this.store, this.planning),
       ...projectTools(this.platform, this.config.id, ticket.id, this.planning),
       tool({ name: 'relay_plan', description: '提交待人工批准的初始或变更方案；新版本会使旧批准失效。', schema: PlanSchema,
         execute: async args => {
@@ -506,7 +508,7 @@ export class ProjectRuntime {
     Object.assign(this.config, { routerModel: value.routerModel, workerModel: value.workerModel, github: value.github })
     this.prompts.githubEnabled = !!value.github
   }
-  receive(input: Input, actor: Actor) {
+  receive(input: Input, actor: Actor, planDecision = false) {
     this.assertOpen()
     if(input.targetInputId&&!input.ticketId){
       const name=record<PendingDiscussion>(`relay:pending-discussion:${input.id}`),prior=this.store.get(name),value={input,actor,acceptedAt:new Date().toISOString()}
@@ -533,7 +535,7 @@ export class ProjectRuntime {
     const trigger: Trigger = { id, source: 'relay', threads: [{ source: 'relay', id: input.threadId }],
       actor: { source: 'relay', id: actor.id }, human: true, addressed: 'direct', at: new Date().toISOString(), text: inputText,
       channel: { source: 'relay', thread: input.threadId, address: { actorId: actor.id, entry: input.source, inputId: input.id, ...(input.originSessionId ? { sessionId: input.originSessionId } : {}) } },
-      meta: { attachments: input.attachments??[], originalText: input.text, explicit: true, requestThread: input.threadId, channel: input.source, ...(input.ticketId ? { targetTicket: input.ticketId } : {}) },
+      meta: { ...(planDecision ? { planDecision: true } : {}), attachments: input.attachments??[], originalText: input.text, explicit: true, requestThread: input.threadId, channel: input.source, ...(input.ticketId ? { targetTicket: input.ticketId } : {}) },
     }
     const result = this.store.atomic(() => {
       if (!prior && pause) {
@@ -653,7 +655,21 @@ export class ProjectRuntime {
       }
       const value = decision === 'approve' ? this.planning.approve(ticketId, version, actor) : plan
       this.store.set(fact, { id: approvalId, actorId: actor.id, decision, version })
-      this.engine.note(ticketId, decision === 'approve' ? `Relay 平台已记录人工批准，方案版本 ${version}；仅按该目标、范围和交付条件继续。` : `人工拒绝了方案版本 ${version}。保持调查权限，修订方案后再次等待批准。`)
+      const text = decision === 'approve' ? `Relay 平台已记录人工批准，方案版本 ${version}。仅按该目标、范围和交付条件继续。` : `人工拒绝了方案版本 ${version}。保持调查权限，修订方案后再次等待批准。`
+      // DSH deliberately holds ordinary notes after a blocked report. A
+      // versioned human decision belongs to this ticket only. Do not wake a
+      // separately paused ticket or let the decision enter project routing.
+      if (waitsForPerson(ticket) && !this.pauseState(ticketId)) {
+        const origin = this.store.triggers.get(ticket.origin.triggerId)
+        const threadId = origin?.meta.requestThread
+        if (!origin || origin.source !== 'relay' || typeof threadId !== 'string') {
+          throw new RelayError(409, 'decision_source_missing', '未找到方案对应的原始讨论，无法送达决定。')
+        }
+        this.receive({ id: key('plan-decision', ticketId, approvalId), threadId, ticketId,
+          explicit: true, source: 'web', text }, actor, true)
+      } else {
+        this.engine.note(ticketId, text)
+      }
       return { plan: value, reused: false }
     })
   }

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"relay/internal/model"
 	"slices"
 )
@@ -67,6 +68,10 @@ func (e *Engine) ImportProjectShares(ctx context.Context, project string, owners
 }
 
 func (e *Engine) SaveNodeShare(ctx context.Context, actor model.Actor, node, project, owner string, version int, withdraw bool) (model.NodeShare, error) {
+	return e.SaveNodeShareMode(ctx, actor, node, project, owner, version, withdraw, false)
+}
+
+func (e *Engine) SaveNodeShareMode(ctx context.Context, actor model.Actor, node, project, owner string, version int, withdraw, requireApproval bool) (model.NodeShare, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	actor = e.canonicalActorLocked(actor)
@@ -83,12 +88,32 @@ func (e *Engine) SaveNodeShare(ctx context.Context, actor model.Actor, node, pro
 		return model.NodeShare{}, ErrNotFound
 	}
 	input := map[string]any{"withdraw": withdraw}
+	if requireApproval && !withdraw {
+		input["requireApproval"] = true
+	}
 	resource := "node-share/" + node + "/" + project
 	var prior model.NodeShare
 	if found, err := e.productMutationLocked(actor, resource, version, input, &prior); found {
 		return prior, err
 	}
+	if requireApproval && !withdraw {
+		// The task host needs to be usable even before a task can request
+		// an additional node. A wiki must also remain readable separately.
+		p := e.projectLocked(project)
+		if node == "local" || node == p.NodeID {
+			return model.NodeShare{}, fmt.Errorf("%w: 需要申请的节点仅支持额外的远程节点", ErrBadRequest)
+		}
+		if w := e.wikiConfigLocked(project); w != nil && w.Enabled && w.NodeID == node {
+			return model.NodeShare{}, fmt.Errorf("%w: 请先调整项目 Wiki 的所在节点", ErrConflict)
+		}
+	}
 	index := slices.IndexFunc(e.data.NodeShares, func(s model.NodeShare) bool { return s.NodeID == node && s.ProjectID == project })
+	if index >= 0 && !withdraw {
+		existing := e.data.NodeShares[index]
+		if existing.State == "draining" || (existing.State == "active" && existing.RequireApproval != requireApproval) {
+			return model.NodeShare{}, fmt.Errorf("%w: 请先收回原共享并等已有工作收尾，再选择访问方式", ErrConflict)
+		}
+	}
 	if index < 0 {
 		if withdraw {
 			return model.NodeShare{}, ErrNotFound
@@ -119,6 +144,7 @@ func (e *Engine) SaveNodeShare(ctx context.Context, actor model.Actor, node, pro
 			return model.NodeShare{}, ErrNotFound
 		}
 		s.State = "active"
+		s.RequireApproval = requireApproval
 		s.RequestID = ""
 		s.Reason = ""
 		s.SettledAt = nil

@@ -4,7 +4,7 @@ import { record } from '../vendor/superagent/src/kv.ts'
 import { Id, RelayError } from './contracts.ts'
 import type { Platform } from './platform.ts'
 
-const Share = z.object({ nodeId: Id, projectId: Id, ownerId: z.string(), state: z.enum(['active', 'draining', 'withdrawn']), requestId: z.string().optional(), requestedAt:z.string().optional() })
+const Share = z.object({ requireApproval: z.boolean().optional(), nodeId: Id, projectId: Id, ownerId: z.string(), state: z.enum(['active', 'draining', 'withdrawn']), requestId: z.string().optional(), requestedAt:z.string().optional() })
 export const NodeShareSnapshot = z.object({ nodeShares: z.array(Share).nullish() })
 type Admission = z.infer<typeof Share> & { tickets: string[]; triggers?:string[] }
 export class NodeAdmission {
@@ -24,6 +24,10 @@ export class NodeAdmission {
       const previous = this.current(share.nodeId),same=previous&&previous.requestId===share.requestId,primary=share.nodeId===this.nodeId
       this.store.set(this.name(share.nodeId), { ...share, tickets: same ? previous.tickets : primary?this.store.tickets.open().map(ticket => ticket.id):[],triggers:same?previous.triggers:primary?this.store.db.prepare('SELECT id FROM trigger WHERE at<=?').all(share.requestedAt??new Date().toISOString()).map(row=>String(row.id)):[] })
     }
+  }
+  readable(node: string) {
+    const value = this.current(node)
+    return node === this.nodeId || (value?.state === 'active' && !value.requireApproval)
   }
   assertNewWork() {
     const value = this.current()

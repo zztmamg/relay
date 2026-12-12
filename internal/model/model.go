@@ -369,6 +369,7 @@ type State struct {
 type Data struct {
 	RecordChanges           []StoredRecord           `json:"-"`
 	NodeShares              []NodeShare              `json:"node_shares,omitempty"`
+	NodeAccessRequests      []NodeAccessRequest      `json:"node_access_requests,omitempty"`
 	PersonalWorkspaces      []PersonalWorkspace      `json:"personal_workspaces,omitempty"`
 	ProjectAssociations     []ProjectAssociation     `json:"project_associations,omitempty"`
 	Conversations           []Conversation           `json:"conversations,omitempty"`

@@ -78,16 +78,46 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if(source.id!==id||registry.get(deletionKey(id))||!(await access!.projects(actor)).has(id))throw new RelayError(404,'project_not_found','项目不存在或无访问权限。')
     return source
   }
-  const projectOptions = (actor: z.infer<typeof ActorSchema>) => platform ? {
-    logicalProjects: async () => Promise.all([...(await access!.projects(actor))].map(async id => {
-      const source=await projectSource(id,actor)
-      return {id,name:source.name,read:projects.has(id)?'tickets':'project/resources'}
-    })),
-    projectSource: (id:string)=>projectSource(id,actor),
-    ensureProject: (id:string)=>ensureProject(id,actor),
-    nodeShare: (id:string,nodeId:string)=>admissionFor(id).current(nodeId),
-    nodeAllowed: async (nodeId:string)=>{const snapshot=await platform!.request<{nodeOwners:{id:string;ownerId:string}[];projectsByActor:Record<string,string[]>;nodeShares:{nodeId:string;projectId:string;state:string}[]}>('/v1/access');return snapshot.nodeOwners?.some(node=>node.id===nodeId&&node.ownerId===actor.id)||snapshot.nodeShares?.some(share=>share.nodeId===nodeId&&share.state==='active'&&snapshot.projectsByActor?.[actor.id]?.includes(share.projectId))||false},
-  } : {}
+  const projectOptions = (actor: z.infer<typeof ActorSchema>, conversation?: ConversationConfig) => {
+    if (!platform) return {}
+    const scope = conversation?.workspaceId ? '/v1/workspace-projects?' + new URLSearchParams({
+      actor: actor.id, conversation: conversation.id, session: conversation.sessionId,
+    }) : undefined
+    const workspaceProjects = scope ? async () => {
+      const response = await platform.request<{ projects: { id: string; name: string; needsDirectory?: boolean }[] }>(scope)
+      return response.projects.filter(p => !registry.get(deletionKey(p.id)))
+    } : undefined
+    return {
+      workspaceProjects,
+      createProject: scope && conversation?.kind === 'assistant' && actor.role === 'owner'
+        ? (input: { id: string; name: string; description: string; directory: string }) => platform.request(scope, undefined, input)
+        : undefined,
+      logicalProjects: async () => {
+        const list = workspaceProjects ? await workspaceProjects() : await Promise.all([...(await access!.projects(actor))].map(async id => {
+          // Legacy, unscoped conversations. A bad binding cannot hide other
+          // projects or be confused with an empty project list.
+          try {
+            const source = await projectSource(id, actor)
+            return { id, name: source.name, needsDirectory: false }
+          } catch (error) {
+            if (!(error instanceof z.ZodError)) throw error
+            return { id, name: id, needsDirectory: true }
+          }
+        }))
+        return list.map(p => ({ ...p, read: projects.has(p.id) ? 'tickets' : 'project/resources' }))
+      },
+      projectSource: (id:string)=>projectSource(id,actor),
+      ensureProject: (id:string)=>ensureProject(id,actor),
+      nodeShare: (id:string,nodeId:string)=>admissionFor(id).current(nodeId),
+      nodeAllowed: async (nodeId: string) => {
+        const snapshot = await platform.request<{ nodeOwners:{id:string;ownerId:string}[]; projectsByActor:Record<string,string[]>; nodeShares:{nodeId:string;projectId:string;state:string;requireApproval?:boolean}[] }>('/v1/access')
+        if (snapshot.nodeOwners?.some(node => node.id === nodeId && node.ownerId === actor.id)) return true
+        const linked = workspaceProjects ? new Set((await workspaceProjects()).map(p => p.id)) : undefined
+        return snapshot.nodeShares?.some(share => share.nodeId === nodeId && share.state === 'active' && !share.requireApproval &&
+          (!linked || linked.has(share.projectId)) && snapshot.projectsByActor?.[actor.id]?.includes(share.projectId)) ?? false
+      },
+    }
+  }
   const productConversations = new Conversations(ctx, registry, config.stateDir, nodes, () => [...projects.values()], access ? actor => access.projects(actor) : undefined, projectOptions, platform)
   const foreground = () => [...projects.values()].some(project => project.busy()) || [...conversations.values(), ...productConversations.values.values()].some(wss => ctx.agents.get(wss.sessionId as SessionId)?.status === 'running')
   let booted = !models

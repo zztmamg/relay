@@ -267,6 +267,30 @@ func (s *Server) productAPI(w http.ResponseWriter, r *http.Request, actor model.
 		v, err := s.cfg.Superagent.Request(r.Context(), actor, method, path, input)
 		s.productResult(w, v, err)
 		return true
+	case "node-access":
+		if len(p) == 1 && method == http.MethodGet {
+			project := r.URL.Query().Get("projectId")
+			if project != "" {
+				if err := s.e.RequireProjectAccess(actor, project); err != nil {
+					s.productResult(w, nil, err)
+					return true
+				}
+			}
+			writeJSON(w, 200, map[string]any{"requests": s.e.NodeAccessViews(actor, project)})
+			return true
+		}
+		if len(p) == 2 && method == http.MethodPost {
+			var in struct {
+				ExpectedVersion int    `json:"expectedVersion"`
+				Action          string `json:"action"`
+			}
+			if !productBody(w, r, &in) {
+				return true
+			}
+			v, err := s.e.DecideNodeAccess(r.Context(), actor, p[1], in.ExpectedVersion, in.Action)
+			s.productResult(w, v, err)
+			return true
+		}
 	case "inbox":
 		if len(p) == 1 && method == "GET" {
 			v, err := s.e.ProductInbox(r.Context(), actor)

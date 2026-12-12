@@ -471,7 +471,7 @@ export interface paths {
         };
         get: operations["listProjects"];
         put?: never;
-        /** @description 当前沿平台 owner 创建权限；指定 workspaceId 时，在同次持久化中关联至本人空间，重试补齐关联。不自动建立 Agent 或调用模型。项目 owner 可随后转交。 */
+        /** @description 由平台所有者创建。指定工作空间时同时关联。目录留空时按所选节点的根目录和项目 ID 解析，缺少可用根目录时拒绝创建。保存项目不调用模型。 */
         post: operations["createProject"];
         delete?: never;
         options?: never;
@@ -959,6 +959,40 @@ export interface paths {
         put?: never;
         /** @description 登记收尾意图，不能结束已接工作、暂停或待批准任务，不停止已部署服务。 */
         post: operations["withdrawNodeShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/node-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 默认列出自己的申请和待审批项。指定项目时只列交办人已同意发到项目群的记录。 */
+        get: operations["listNodeAccessRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/node-access/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description 代发、取消、批准和拒绝分别校验。批准只记录限时授权，不能据此声称已连接。 */
+        post: operations["decideNodeAccess"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1502,7 +1536,37 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        NodeAccess: {
+            id: string;
+            projectId: string;
+            ticketId: string;
+            triggerId: string;
+            requesterId: string;
+            nodeId: string;
+            nodeName: string;
+            projectName: string;
+            shareVersion: number;
+            planVersion: number;
+            version: number;
+            minutes: number;
+            reason: string;
+            /** @enum {string} */
+            state: "draft" | "pending" | "cancelled" | "rejected" | "approved" | "invalid" | "expired";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            sentAt?: string;
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            canForward: boolean;
+            canDecide: boolean;
+            canCancel: boolean;
+        };
         NodeShare: {
+            requireApproval?: boolean;
             nodeId: string;
             projectId: string;
             ownerId: string;
@@ -1519,11 +1583,12 @@ export interface components {
         Notification: {
             /** @description 不透明标识，任务通知包含项目归属；原样回传已读接口，不按任务 ID 自行拼接 */
             id: string;
+            nodeAccess?: components["schemas"]["NodeAccess"];
             /**
              * @description problem 表示任务受阻或失败，需要人介入
              * @enum {string}
              */
-            kind: "message" | "approval" | "question" | "problem" | "result";
+            kind: "message" | "approval" | "question" | "problem" | "result" | "node_access";
             /** @description 所属任务标题 */
             title?: string;
             projectName?: string;
@@ -1767,6 +1832,8 @@ export interface components {
                 "application/json": {
                     expectedVersion: number;
                     name?: string;
+                    /** @description 仅平台所有者可补全旧项目的空目录。留空使用当前节点的默认目录。 */
+                    directory?: string;
                     description?: string;
                     resources?: components["schemas"]["ProjectResource"][];
                 };
@@ -3193,7 +3260,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: components["requestBodies"]["ExpectedVersion"];
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedVersion: number;
+                    /** @default false */
+                    requireApproval?: boolean;
+                };
+            };
+        };
         responses: {
             200: components["responses"]["NodeShare"];
             default: components["responses"]["Error"];
@@ -3212,6 +3287,62 @@ export interface operations {
         requestBody: components["requestBodies"]["ExpectedVersion"];
         responses: {
             200: components["responses"]["NodeShare"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listNodeAccessRequests: {
+        parameters: {
+            query?: {
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 申请列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        requests: components["schemas"]["NodeAccess"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideNodeAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedVersion: number;
+                    /** @enum {string} */
+                    action: "forward" | "cancel" | "approve" | "reject";
+                };
+            };
+        };
+        responses: {
+            /** @description 当前有效决定 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeAccess"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

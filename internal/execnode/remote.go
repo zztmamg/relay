@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -137,6 +138,12 @@ func (c Client) exchange(ctx context.Context, p Packet) (Packet, error) {
 		in.Close()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		// A failed SSH process can close stdin before the first write. Classify
+		// pipe failures like an early EOF, but preserve local encoding errors.
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) || errors.Is(err, io.ErrClosedPipe) {
+			return Packet{}, fmt.Errorf("%w: unable to send request to %s", ErrNodeUnavailable, c.Node.Name)
+		}
 		return Packet{}, err
 	}
 	// Keep input open until the reply; EOF is a cancellation signal on nodes.

@@ -55,7 +55,8 @@ test('one WSS request delegates two projects and a separately approved joint ver
     const input = { id: 'joint-request', text: `JOINT_REQUEST ${directory}`, source: 'web' }
     await api('POST', '/wss/inputs', input)
     await api('POST', '/wss/inputs', input)
-    const planned = await until(tasks, value => value.length === 3 && value.every((task: any) => task.plan))
+    const planned = await until(tasks, value => value.length === 3 && value.every((task: any) => task.plan)
+      && value.find((task: any) => task.title === 'Joint alpha')?.report?.state === 'blocked')
     assert.ok(planned.every((task: any) => !task.plan.approval))
     for (const part of ['alpha', 'beta']) await assert.rejects(readFile(join(directory, part + '.json')))
     for (const task of planned.filter((task: any) => task.title !== 'Joint verify')) await approve(task)

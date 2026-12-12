@@ -1,0 +1,23 @@
+.access-request {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.access-request header { display: flex; flex-wrap: wrap; column-gap: 14px; align-items: baseline; }
+.access-request header span, .access-request small { color: var(--muted-strong); font-size: 13px; }
+.access-request p { margin: 0; color: var(--ink); white-space: pre-wrap; }
+.access-request .product-inline-actions { flex-wrap: wrap; min-height: 36px; }
+.group-access-requests { max-height: 70dvh; overflow-y: auto; }
+.group-access-requests .access-request + .access-request { padding-top: 16px; border-top: 1px solid var(--line); }
+.group-node-access { position: relative; flex: none; }
+.group-node-access i { position: absolute; right: 2px; top: 3px; width: 7px; height: 7px; background: var(--violet-dark); border-radius: 50%; }
+.access-choice { display: inline-flex; align-items: center; min-height: 36px; gap: 6px; font-size: 13px; }
+.access-choice input[type=checkbox] { width: 16px; height: 16px; margin: 0; }
+@media (max-width: 700px) {
+  .access-request button, .access-choice { min-height: 44px; }
+  .product-node-shares .product-inline-actions { flex-wrap: wrap; }
+}

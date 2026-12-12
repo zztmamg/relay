@@ -307,7 +307,7 @@ paths:
         default: {$ref: '#/components/responses/Error'}
     post:
       operationId: createProject
-      description: 当前沿平台 owner 创建权限；指定 workspaceId 时，在同次持久化中关联至本人空间，重试补齐关联。不自动建立 Agent 或调用模型。项目 owner 可随后转交。
+      description: 由平台所有者创建。指定工作空间时同时关联。目录留空时按所选节点的根目录和项目 ID 解析，缺少可用根目录时拒绝创建。保存项目不调用模型。
       requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [id, name], properties: {id: {$ref: '#/components/schemas/Id'}, workspaceId: {type: string}, name: {type: string}, description: {type: string}, nodeId: {type: string}, directory: {type: string}}}}}}
       responses:
         '200': {$ref: '#/components/responses/Project'}
@@ -556,7 +556,7 @@ paths:
     parameters: &shareParams [{$ref: '#/components/parameters/NodeId'}, {$ref: '#/components/parameters/ProjectId'}]
     put:
       operationId: shareNode
-      requestBody: {$ref: '#/components/requestBodies/ExpectedVersion'}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}, requireApproval: {type: boolean, default: false}}}}}}
       responses:
         '200': {$ref: '#/components/responses/NodeShare'}
         default: {$ref: '#/components/responses/Error'}
@@ -568,6 +568,25 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/ExpectedVersion'}
       responses:
         '200': {$ref: '#/components/responses/NodeShare'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/node-access:
+    get:
+      operationId: listNodeAccessRequests
+      description: 默认列出自己的申请和待审批项。指定项目时只列交办人已同意发到项目群的记录。
+      parameters:
+        - {name: projectId, in: query, schema: {type: string}}
+      responses:
+        '200': {description: 申请列表, content: {application/json: {schema: {type: object, required: [requests], properties: {requests: {type: array, items: {$ref: '#/components/schemas/NodeAccess'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/node-access/{requestId}:
+    post:
+      operationId: decideNodeAccess
+      description: 代发、取消、批准和拒绝分别校验。批准只记录限时授权，不能据此声称已连接。
+      parameters:
+        - {name: requestId, in: path, required: true, schema: {type: string}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion, action], properties: {expectedVersion: {type: integer, minimum: 1}, action: {type: string, enum: [forward, cancel, approve, reject]}}}}}}
+      responses:
+        '200': {description: 当前有效决定, content: {application/json: {schema: {$ref: '#/components/schemas/NodeAccess'}}}}
         default: {$ref: '#/components/responses/Error'}
   /api/inbox:
     get:
@@ -693,7 +712,7 @@ components:
   requestBodies:
     Workspace: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [name, expectedVersion], properties: {id: {$ref: '#/components/schemas/Id'}, name: {type: string}, expectedVersion: {type: integer, minimum: 0}}}}}}
     Message: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MessageInput'}}}}
-    ProjectUpdate: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}, name: {type: string, minLength: 1, maxLength: 160}, description: {type: string, maxLength: 20000}, resources: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ProjectResource'}}}}}}}
+    ProjectUpdate: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}, name: {type: string, minLength: 1, maxLength: 160}, directory: {type: string, description: 仅平台所有者可补全旧项目的空目录。留空使用当前节点的默认目录。}, description: {type: string, maxLength: 20000}, resources: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ProjectResource'}}}}}}}
     Member: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {actorId: {type: string}, expectedVersion: {type: integer, minimum: 0}, role: {type: string, enum: [owner, admin, member, remove], default: member}}}}}}
     ExpectedVersion: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}}}}}}
     Empty: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
@@ -982,10 +1001,37 @@ components:
         model: {type: object, additionalProperties: true}
         facts: {type: array, items: {type: object, additionalProperties: true}}
       additionalProperties: true
+    NodeAccess:
+      type: object
+      required: [id, projectId, ticketId, triggerId, nodeId, requesterId, nodeName, projectName, version, shareVersion, planVersion, reason, minutes, state, createdAt, canForward, canDecide, canCancel]
+      properties:
+        id: {type: string}
+        projectId: {type: string}
+        ticketId: {type: string}
+        triggerId: {type: string}
+        requesterId: {type: string}
+        nodeId: {type: string}
+        nodeName: {type: string}
+        projectName: {type: string}
+        shareVersion: {type: integer}
+        planVersion: {type: integer}
+        version: {type: integer}
+        minutes: {type: integer, minimum: 1, maximum: 30}
+        reason: {type: string}
+        state: {type: string, enum: [draft, pending, cancelled, rejected, approved, invalid, expired]}
+        createdAt: {type: string, format: date-time}
+        sentAt: {type: string, format: date-time}
+        decidedBy: {type: string}
+        decidedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        canForward: {type: boolean}
+        canDecide: {type: boolean}
+        canCancel: {type: boolean}
     NodeShare:
       type: object
       required: [nodeId, projectId, ownerId, state, version]
       properties:
+        requireApproval: {type: boolean}
         nodeId: {type: string}
         projectId: {type: string}
         ownerId: {type: string}
@@ -1000,7 +1046,8 @@ components:
       required: [id, kind, text, read]
       properties:
         id: {type: string, description: 不透明标识，任务通知包含项目归属；原样回传已读接口，不按任务 ID 自行拼接}
-        kind: {type: string, enum: [message, approval, question, problem, result], description: problem 表示任务受阻或失败，需要人介入}
+        nodeAccess: {$ref: '#/components/schemas/NodeAccess'}
+        kind: {type: string, enum: [message, approval, question, problem, result, node_access], description: problem 表示任务受阻或失败，需要人介入}
         title: {type: string, description: 所属任务标题}
         projectName: {type: string}
         text: {type: string}

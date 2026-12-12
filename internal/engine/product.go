@@ -943,7 +943,8 @@ func (e *Engine) CreateProductProject(ctx context.Context, actor model.Actor, in
 	if err := e.productReadyLocked(); err != nil {
 		return model.Project{}, err
 	}
-	if !draftIDPattern.MatchString(in.ID) || strings.TrimSpace(in.Name) == "" || len(in.Name) > 500 || in.Directory != "" && !filepath.IsAbs(in.Directory) {
+	in.Directory = strings.TrimSpace(in.Directory)
+	if !draftIDPattern.MatchString(in.ID) || strings.TrimSpace(in.Name) == "" || len([]rune(in.Name)) > 160 || len(in.Description) > 20000 {
 		return model.Project{}, ErrBadRequest
 	}
 	if in.WorkspaceID != "" && e.workspaceLocked(actor, in.WorkspaceID) == nil {
@@ -955,9 +956,11 @@ func (e *Engine) CreateProductProject(ctx context.Context, actor model.Actor, in
 	if in.NodeID == "" {
 		in.NodeID = "local"
 	}
-	if in.Directory == "" && e.data.Settings.LocalProjectRoot != "" {
-		in.Directory = filepath.Join(e.data.Settings.LocalProjectRoot, in.ID)
+	directory, err := e.projectDirectoryLocked(in.NodeID, in.ID, in.Directory)
+	if err != nil {
+		return model.Project{}, err
 	}
+	in.Directory = directory
 	p := model.Project{ID: in.ID, Name: strings.TrimSpace(in.Name), Description: in.Description, NodeID: in.NodeID, Path: in.Directory, OwnerID: actor.ID, AccessVersion: 1, WorkspaceOnly: true, CreatedAt: now()}
 	prior := e.projectLocked(in.ID)
 	if prior.ID != "" {

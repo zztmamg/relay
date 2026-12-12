@@ -15,6 +15,7 @@
     "test:navigation": "node scripts-check-navigation.mjs",
     "test:configuration": "node scripts-check-configuration.mjs",
     "test:wiki": "node scripts-check-wiki.mjs",
+    "test:node-access": "node test/node-access.mjs",
     "test:product:live": "node scripts-check-product-live.mjs",
     "test:sharing:live": "node scripts-check-product-sharing-live.mjs",
     "test:compaction": "node test/compaction-state.test.mjs"

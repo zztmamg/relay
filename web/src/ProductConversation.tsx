@@ -20,6 +20,7 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import { AlertTriangle, ArrowUp, Bot, ChevronRight, Info, MessageSquare, MoreHorizontal, RefreshCw, Reply, SendHorizontal, SlidersHorizontal, Sparkles, Users, X, Loader2, FolderOpen, Paperclip } from "lucide-react";
 import { request } from "./api";
+import { GroupAccessRequests } from "./NodeAccess";
 import { useLiveResource } from "./LiveUpdates";
 import { loadDiscussion, loadSession, type Discussion, type Session } from "./live-conversation";
 import { MarkdownMessage, useSessionDraft } from "./Conversation";
@@ -810,6 +811,7 @@ export function ProductConversation({
         <div className="conversation-heading-actions">
         {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" onClick={()=>setFilesOpen(true)}><FolderOpen size={16}/><span>文件与产物</span></Button>}
         {!group && session.data && <TeamPanel session={session.data} onChild={id=>setTeamChild(id)}/>}
+        {group && conversation.projectId && <GroupAccessRequests projectId={conversation.projectId} />}
         {group && <Popover.Root><Popover.Trigger asChild><Button variant="ghost" className="group-members-button" aria-label={`查看 ${members.length} 位群成员`}><Users size={16} /><span>{members.length} 位成员</span></Button></Popover.Trigger>
           <Popover.Portal><Popover.Content className="conversation-popover group-member-list" side="bottom" align="end" sideOffset={8} collisionPadding={12} aria-label="群成员">
             <strong>群成员</strong>{members.map(id => <div key={id}><span className="mention-avatar" aria-hidden="true">{Array.from(people.name(id))[0]?.toUpperCase()}</span><span>{people.name(id)}{id === actorId ? "（我）" : ""}</span></div>)}

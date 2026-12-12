@@ -30,7 +30,7 @@ export class Conversations {
   private readonly disposeUpdates: () => void
   constructor(private readonly ctx: Context, private readonly store: Store, private readonly directory: string, private readonly nodes: Nodes,
     private readonly projects: () => ProjectRuntime[], private readonly access?: (actor: Actor) => Promise<Set<string>>,
-    private readonly projectOptions?: (actor: Actor) => Pick<ConversationOptions,'logicalProjects'|'ensureProject'|'projectSource'|'nodeShare'|'nodeAllowed'>,
+    private readonly projectOptions?: (actor: Actor, config: ConversationConfig) => Pick<ConversationOptions,'logicalProjects'|'ensureProject'|'projectSource'|'nodeShare'|'nodeAllowed'|'workspaceProjects'|'createProject'>,
     private readonly platform?: Platform) {
     this.disposeUpdates = ctx.on('session/event', (session, event) => {
       if (!platform || !publicEvents([event]).length && event.type !== 'turn/start') return
@@ -85,9 +85,9 @@ export class Conversations {
     const directory = join(this.directory, 'conversations', config.id)
     value = new Wss(this.ctx, config.owner, directory, this.projects,
       this.access ? () => this.access!(config.owner) : undefined, { sessionId: config.sessionId, chat: config.kind === 'chat', assistant: config.kind === 'assistant', defaultProjectId: config.defaultProjectId,
-        nodeId: config.nodeId, cwd: config.cwd, nodes: this.nodes, memory: config.workspaceId ? this.memory(config.workspaceId) : undefined,
+        nodeId: config.nodeId, cwd: config.cwd, workspaceId: config.workspaceId, nodes: this.nodes, memory: config.workspaceId ? this.memory(config.workspaceId) : undefined,
         history: config.workspaceId ? (query,limit) => this.history(config.owner,config.workspaceId!,query,limit) : undefined,
-        ...this.projectOptions?.(config.owner) })
+        ...this.projectOptions?.(config.owner, config) })
     this.values.set(config.id, value); value.start(); return value
   }
   config(id: string) { return this.store.get(record<ConversationConfig>(`relay:conversation:${id}`)) }

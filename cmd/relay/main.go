@@ -27,6 +27,12 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "project" {
+		if err := projectCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	cfg := httpapi.ConfigFromEnv()
 	dsn := os.Getenv("RELAY_DB_DSN")
 	if dsn == "" {

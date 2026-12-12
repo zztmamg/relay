@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"relay/internal/localconfig"
@@ -27,7 +28,12 @@ func TestNodeRPCPreservesDefiniteMissingAndConnectionFailure(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\n"+tc.script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			_, err := client.exchange(context.Background(), Packet{Kind: "knowledge"})
+			packet := Packet{Kind: "knowledge"}
+			if tc.name == "offline" {
+				// Larger than the pipe buffer, so the write sees the disconnect.
+				packet.Text = strings.Repeat("x", 2<<20)
+			}
+			_, err := client.exchange(context.Background(), packet)
 			if err == nil {
 				t.Fatal("RPC error lost")
 			}

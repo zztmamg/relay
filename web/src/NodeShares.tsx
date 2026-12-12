@@ -22,12 +22,13 @@ export function NodeShares({
   const resource = useResource<{ shares: Schema["NodeShare"][] }>(base, 5000),
     op = useOperation();
   const [projectId, setProjectId] = useState("");
+  const [requireApproval, setRequireApproval] = useState(false);
   const write = async (id: string, version: number, withdraw: boolean) => {
     const value = await op.run(
       () =>
         request(
           `${base}/${enc(id)}${withdraw ? "/withdraw" : ""}`,
-          json(withdraw ? "POST" : "PUT", { expectedVersion: version }),
+          json(withdraw ? "POST" : "PUT", { expectedVersion: version, ...(!withdraw && (version ? resource.data?.shares.find(s=>s.projectId===id)?.requireApproval : requireApproval) ? { requireApproval: true } : {}) }),
         ),
       withdraw
         ? "已请求收回共享。"
@@ -51,6 +52,7 @@ export function NodeShares({
                 ]
               }
             </small>
+            {s.requireApproval && <small> · 需申请</small>}
             {s.reason && <p className="product-muted">{s.reason}</p>}
           </span>
           {(s.ownerId === actorId || admin) && s.state === "active" && (
@@ -106,6 +108,8 @@ export function NodeShares({
                 </option>
               ))}
           </Select>
+          {nodeId !== "local" && <label className="access-choice"><input type="checkbox" checked={requireApproval}
+            onChange={e => setRequireApproval(e.target.checked)} />访问需申请（仅记录审批）</label>}
           <Button type="submit" disabled={op.busy || !projectId}>
             共享节点
           </Button>

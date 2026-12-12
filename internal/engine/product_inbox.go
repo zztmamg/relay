@@ -10,16 +10,17 @@ import (
 )
 
 type ProductNotification struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	ProjectID      string `json:"projectId,omitempty"`
-	TaskID         string `json:"taskId,omitempty"`
-	ConversationID string `json:"conversationId,omitempty"`
-	MessageID      string `json:"messageId,omitempty"`
-	Version        int    `json:"version,omitempty"`
-	QuestionID     string `json:"questionId,omitempty"`
-	Text           string `json:"text"`
-	Read           bool   `json:"read"`
+	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
+	ProjectID      string          `json:"projectId,omitempty"`
+	TaskID         string          `json:"taskId,omitempty"`
+	ConversationID string          `json:"conversationId,omitempty"`
+	MessageID      string          `json:"messageId,omitempty"`
+	Version        int             `json:"version,omitempty"`
+	QuestionID     string          `json:"questionId,omitempty"`
+	Text           string          `json:"text"`
+	Read           bool            `json:"read"`
+	NodeAccess     *NodeAccessView `json:"nodeAccess,omitempty"`
 	// Title and ProjectName say which task and project a notice is about.
 	Title       string `json:"title,omitempty"`
 	ProjectName string `json:"projectName,omitempty"`
@@ -121,7 +122,7 @@ func (e *Engine) ProductInbox(ctx context.Context, actor model.Actor) (any, erro
 			}
 			// A task that is stuck or failed needs someone, just like a
 			// question does; without this it only shows on the task page.
-			if runtime.Ended == nil && runtime.Report != nil && (runtime.Report.State == "blocked" || runtime.Report.State == "failed") {
+			if runtime.Ended == nil && (runtime.Attention == nil || answered) && runtime.Report != nil && (runtime.Report.State == "blocked" || runtime.Report.State == "failed") {
 				n := base
 				n.ID = taskID + "/problem/" + runtime.Report.At
 				n.Kind = "problem"
@@ -143,6 +144,25 @@ func (e *Engine) ProductInbox(ctx context.Context, actor model.Actor) (any, erro
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	for i := len(e.data.NodeAccessRequests) - 1; i >= 0; i-- {
+		d := e.data.NodeAccessRequests[i]
+		view, ok := e.nodeAccessViewLocked(actor, d)
+		if !ok || d.RequesterID != actor.ID && !view.CanDecide {
+			continue
+		}
+		n := ProductNotification{
+			ID: fmt.Sprintf("node-access/%s/%d/%s", d.ID, d.Version, view.State), Kind: "node_access", ProjectID: d.ProjectID, ProjectName: view.ProjectName,
+			Title: view.NodeName, Text: d.Reason, Version: d.Version, NodeAccess: &view,
+		}
+		for _, task := range e.data.SuperagentDrafts {
+			if task.TicketID == d.TicketID && task.ProjectID == d.ProjectID {
+				n.TaskID = task.ID
+				n.Title = task.Title
+				break
+			}
+		}
+		notifications = append(notifications, n)
+	}
 	// ProductTasks may have recovered a Router initiator's missing follow. Read
 	// ordinary messages after that recovery so both views agree on this request.
 	messages := e.inboxMessagesLocked(actor)
@@ -156,7 +176,7 @@ func (e *Engine) ProductInbox(ctx context.Context, actor model.Actor) (any, erro
 		if n.ProjectID != "" && !e.canAccessProjectLocked(actor, n.ProjectID) || n.ConversationID != "" && e.conversationLocked(actor, n.ConversationID) == nil {
 			continue
 		}
-		if n.Kind != "message" {
+		if n.Kind != "message" && n.Kind != "node_access" {
 			if following, _ := e.conversationFollowingLocked(actor, n.ConversationID); !following {
 				continue
 			}

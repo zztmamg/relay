@@ -353,6 +353,9 @@ func (s *Server) resolveChatContext(r *http.Request, actor model.Actor, target *
 	}
 	for _, share := range s.e.NodeShares(actor, target.NodeID) {
 		if share.ProjectID == project.ID && share.State == "active" {
+			if share.RequireApproval {
+				return fmt.Errorf("%w: 需要申请的节点不能作为私人会话的工作节点", engine.ErrForbidden)
+			}
 			return nil
 		}
 	}

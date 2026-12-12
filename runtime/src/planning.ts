@@ -24,7 +24,7 @@ const INVESTIGATION = new Set(['read', 'read_image', 'glob', 'grep', 'web_search
   'orchestrator_read', 'orchestrator_ack', 'orchestrator_trigger_handback', 'orchestrator_thread_unrelated',
   'orchestrator_thread_follow', 'relay_plan', 'relay_progress', 'relay_read', 'relay_evidence', 'relay_attachment_read','relay_nodes','relay_node_read',
   'subagent', 'list_subagent_models', 'send_message', 'list_agents', 'interrupt_agent', 'todo_write',
-  'relay_wiki_info', 'relay_wiki_search', 'relay_wiki_read', 'relay_discussion_read', 'relay_deployment_list', 'relay_deployment_read', 'relay_project_tools', 'relay_github_read'])
+  'relay_node_access', 'relay_wiki_info', 'relay_wiki_search', 'relay_wiki_read', 'relay_discussion_read', 'relay_deployment_list', 'relay_deployment_read', 'relay_project_tools', 'relay_github_read'])
 
 export class Planning {
   constructor(private readonly store: Store) {}

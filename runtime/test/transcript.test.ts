@@ -50,3 +50,16 @@ test('background terminal facts remain linked to their creating call and bounded
   assert.equal(page.events[1]!.truncated, true)
   assert.ok(JSON.stringify(page).length < 17000)
 })
+
+test('private node request arguments never enter shared replay or detail text', () => {
+  const events = ['tool/call', 'tool/ptc-dispatch-start', 'tool/ptc-dispatch'].map((type,seq) => ({
+    seq, type, time:1, data: { name:'relay_node_access', callId:'access', subCallId:'step', content:[],
+      arguments:JSON.stringify({triggerId:'private-trigger',reason:'private draft'}) },
+  })) as unknown as SessionEvent[]
+  const view = publicEventPage(events)
+  assert.equal(view.events.length, 3)
+  for (const e of view.events) {
+    assert.equal(e.data.arguments, '{}')
+    assert.doesNotMatch(JSON.stringify(publicEventText(events,e.seq,0,4000)),/private draft|private-trigger/)
+  }
+})

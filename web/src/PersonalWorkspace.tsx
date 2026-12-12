@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { request } from "./api";
+import { AccessDecision } from "./NodeAccess";
 import { Button } from "./ui/Button";
 import { Select } from "./ui/Select";
 import { FeedbackPopover } from "./ui/FeedbackPopover";
@@ -537,6 +538,7 @@ function InboxPanel({
             <span className="product-badge">
               {
                 {
+                  node_access: "节点访问申请",
                   message: "消息",
                   approval: "待批准",
                   question: "待回答",
@@ -547,9 +549,10 @@ function InboxPanel({
             </span>
             {(n.title || n.projectName) && <small className="product-inbox-context">{[n.projectName, n.title].filter(Boolean).join(" · ")}</small>}
             {/* One line here; the full report is on the task page. */}
-            <p className="product-inbox-line">{inboxLine(n.text)}</p>
+            {n.nodeAccess ? <AccessDecision item={n.nodeAccess} refresh={resource.refresh} /> :
+              <p className="product-inbox-line">{inboxLine(n.text)}</p>}
             <div className="product-inline-actions">
-              <Button
+              {(!n.nodeAccess || n.taskId) && <Button
                 onClick={() => {
                   // Opening it is reading it.
                   if (!n.read) void markRead([n.id]).catch(() => {});
@@ -559,7 +562,7 @@ function InboxPanel({
                 }}
               >
                 查看事项
-              </Button>
+              </Button>}
               {!n.read && (
                 <Button
                   disabled={op.busy}

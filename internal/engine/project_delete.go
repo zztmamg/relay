@@ -251,6 +251,7 @@ func (e *Engine) dropProductProjectLocked(project string) {
 		e.stageRecord(store.Record{Collection: "product_mutation_receipts", Scope: "node-share/" + node.NodeID + "/" + project, DeleteScope: true})
 	}
 	e.data.NodeShares = slices.DeleteFunc(e.data.NodeShares, func(s model.NodeShare) bool { return s.ProjectID == project })
+	e.data.NodeAccessRequests = slices.DeleteFunc(e.data.NodeAccessRequests, func(r model.NodeAccessRequest) bool { return r.ProjectID == project })
 }
 
 // Older project deletion did not remove its product projections. This owner

@@ -87,6 +87,10 @@ func (e *Engine) ConfigureWiki(ctx context.Context, actor model.Actor, project s
 	actor = e.canonicalActorLocked(actor)
 	p := e.projectLocked(project)
 	allowed := p.ID != "" && e.canAccessProjectLocked(actor, project) && e.projectAdminLocked(actor, p)
+	if allowed && enabled && e.nodeNeedsApprovalLocked(project, nodeID) {
+		e.mu.RUnlock()
+		return WikiStatus{}, fmt.Errorf("%w: Wiki 需要持续可读的项目节点，不能放在临时申请节点", ErrConflict)
+	}
 	// The Wiki lives on a node the project already works on. Otherwise a
 	// project administrator could have Relay create and read files on a node
 	// that was never shared with the project.

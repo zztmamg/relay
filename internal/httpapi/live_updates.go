@@ -129,6 +129,9 @@ func (s *Server) changeTopics(actor model.Actor, events []model.Event, after int
 				addProject()
 			case "chat_binding_recovered", "assistant_renewed":
 				add("chats")
+			case "node_access_draft", "node_access_changed":
+				addProject()
+				add("inbox")
 			case "inbox_read":
 				add("inbox")
 			case "task_views_updated", "task_collaboration_changed", "task_event", "tool_completed":

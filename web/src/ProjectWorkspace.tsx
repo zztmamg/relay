@@ -1024,6 +1024,8 @@ function ProjectSettings({
     op = useOperation();
   const nodeDirectory = useResource<{ nodes: ProjectNode[] }>(`${base}/nodes`, 5000);
   const resourceNodes = nodeDirectory.data?.nodes.filter(node => node.primary || node.share?.state === "active") || [];
+  const [directory, setDirectory] = useState("");
+  const needsDirectory = platformOwner && project.path === "";
   const [name, setName] = useState(project.name),
     [description, setDescription] = useState(project.description || ""),
     [member, setMember] = useState(""),
@@ -1067,10 +1069,18 @@ function ProjectSettings({
               expectedVersion: draftVersion,
               name,
               description,
+              ...(needsDirectory ? { directory: directory.trim() } : {}),
             });
           }}
         >
           <h3>项目资料</h3>
+          {needsDirectory && admin && (
+            <label>补全工作目录
+              <input value={directory} onChange={e => setDirectory(e.target.value)}
+                placeholder="填写绝对路径，或留空使用默认目录" disabled={op.busy || stale} />
+              <small>这个项目缺少工作目录。保存后即可交办，已有讨论会保留。</small>
+            </label>
+          )}
           <fieldset disabled={!admin || op.busy || stale}>
             <label>
               名称

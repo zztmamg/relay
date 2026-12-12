@@ -4,6 +4,14 @@ Relay 是面向可信团队的自托管 AI 协作工作台。个人助手管理�
 
 项目可以关联 Git 仓库，也可以只使用普通文件目录。工作台展示任务讨论、工具执行、子任务进度、交付文件和代码差异。项目 Wiki、钉钉接入和发布流程按需配置。
 
+## 从一个请求开始
+
+在个人空间里问问题、写草稿或交办工作。个人助手只在当前空间的关联项目中寻找目标。项目助手负责回答和分派，任务助手先调查并提出方案，由人批准具体版本后再执行。
+
+例如，要求两个项目同时更新一条业务规则，保留其他条款且不发布。每个项目分别收到有关目标和约束。遇到缺失的依据时，在原对话里补充即可。项目交付后，个人助手可以沿任务记录汇总结果。
+
+需要访问额外远程节点时，可以先向交办人提交私人申请，得到同意后再发到项目群。**目前只记录审批，尚未接入短期 SSH 证书签发和受管连接。** 详情见[交办设计](docs/spec/delegation.md)与[当前实现和限制](docs/implementation/delegation.md)。
+
 ## 组件
 
 | 目录 | 职责 |
@@ -36,13 +44,25 @@ go build ./...
 
 不要让两个开发实例共用同一份数据库或运行时状态。具体的模型账号、域名、节点地址和 SSH 配置应留在运行环境中。
 
+## 命令行创建项目
+
+先启动工作台，在本机环境中配置所有者的 `RELAY_OWNER_TOKEN`。默认连接本机的 `http://127.0.0.1:7700`，远程工作台请指定 HTTPS 地址 `RELAY_URL`。令牌无需写入参数或仓库。
+
+```sh
+go build -o bin/relay ./cmd/relay
+./bin/relay project create --name "产品手册" --id handbook
+./bin/relay project create --help
+```
+
+只有一个个人空间时自动关联。存在多个空间时，命令会列出可选空间并等待你用 `--workspace` 指定目标。可用 `--node` 和 `--directory` 指定项目节点和绝对路径。重试时沿用同一个 `--id`。创建项目不会启动任务或调用模型。
+
 ## 常用检查
 
 ```sh
 go test ./...
 (cd api && npm run check && npm test)
 (cd runtime && npm run typecheck && npm test)
-(cd web && npm run build && node --test test/conversation-redesign.test.mjs && npm run test:compaction)
+(cd web && npm run build && node --test test/conversation-redesign.test.mjs && npm run test:compaction && npm run test:node-access)
 ```
 
 需要真实浏览器的检查可通过 `RELAY_BROWSER_PATH` 指定浏览器。运行外部模型、节点或线上实例的检查前，请先确认目标及授权范围。

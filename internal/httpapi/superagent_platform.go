@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"relay/internal/engine"
 	"relay/internal/im"
 	"relay/internal/model"
 	"relay/internal/superagent"
@@ -45,6 +46,31 @@ func (s *Server) ServeSuperagentPlatform(socket string) (func(), error) {
 
 func (s *Server) superagentPlatform(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost && r.URL.Path == "/v1/node-access/draft" {
+		var in engine.NodeAccessDraft
+		if !productBody(w, r, &in) {
+			return
+		}
+		actors, _ := s.superagentAccess()
+		for _, actor := range actors {
+			if actor.ID != in.RequesterID {
+				continue
+			}
+			value, err := s.e.DraftNodeAccess(r.Context(), in)
+			if err != nil {
+				s.productResult(w, nil, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"id": value.ID, "state": value.State, "connected": false})
+			return
+		}
+		writeError(w, 404, "原交办人已不可用，未发送申请")
+		return
+	}
+	if r.URL.Path == "/v1/workspace-projects" {
+		s.workspaceProjects(w, r)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/v1/session-updates" {
 		var in struct {
 			Updates []sessionUpdate `json:"updates"`

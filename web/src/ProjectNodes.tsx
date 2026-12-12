@@ -23,6 +23,7 @@ export function ProjectNodes({ projectId, nodes, error, onRefresh }: {
   onRefresh: () => void;
 }) {
   const [selected, setSelected] = useState("");
+  const [approval, setApproval] = useState(false);
   const op = useOperation();
   const connected = nodes?.filter(node => node.primary || node.share && node.share.state !== "withdrawn") || [];
   const available = nodes?.filter(node => node.manageable && !node.primary && (!node.share || node.share.state === "withdrawn")) || [];
@@ -30,7 +31,7 @@ export function ProjectNodes({ projectId, nodes, error, onRefresh }: {
   const write = async (node: ProjectNode, withdraw: boolean) => {
     const value = await op.run(() => request(
       `/api/nodes/${enc(node.id)}/shares/${enc(projectId)}${withdraw ? "/withdraw" : ""}`,
-      json(withdraw ? "POST" : "PUT", { expectedVersion: node.share?.version || 0 }),
+      json(withdraw ? "POST" : "PUT", { expectedVersion: node.share?.version || 0, ...(!withdraw && approval && node.id !== "local" ? { requireApproval: true } : {}) }),
     ), withdraw ? "已请求收回共享。" : "节点已添加。");
     if (value) {
       if (!withdraw) setSelected("");
@@ -45,7 +46,7 @@ export function ProjectNodes({ projectId, nodes, error, onRefresh }: {
         <span className="project-node-name">{node.name}</span>
         {node.primary && <span className="project-node-default">默认执行</span>}
         <span className="project-node-state" title={node.share?.reason}>
-          {node.share?.state === "draining" ? "等待退出" : node.share?.state === "withdrawn" ? "已收回" : !node.ready ? "接入未完成" : node.primary ? "" : "已共享"}
+          {node.share?.state === "draining" ? "等待退出" : node.share?.state === "withdrawn" ? "已收回" : !node.ready ? "接入未完成" : node.primary ? "" : node.share?.requireApproval ? "需申请" : "已共享"}
         </span>
         {node.manageable && !node.primary && node.share?.state === "active" &&
           <Button type="button" variant="ghost" disabled={op.busy || !!error} onClick={() => void write(node, true)}>
@@ -64,6 +65,8 @@ export function ProjectNodes({ projectId, nodes, error, onRefresh }: {
           {node.name}{node.ready ? "" : " · 接入未完成"}
         </option>)}
       </Select>
+      {target && target.id !== "local" && <label className="access-choice"><input type="checkbox" checked={approval}
+        onChange={e => setApproval(e.target.checked)} />访问需申请（仅记录审批）</label>}
       <Button type="submit" disabled={op.busy || !target?.ready || !!error}><Plus size={15} />添加节点</Button>
     </form>
     <FeedbackPopover label="项目节点反馈" items={[
