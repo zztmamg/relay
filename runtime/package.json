@@ -1,0 +1,42 @@
+{
+  "name": "relay-superagent-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "scripts": {
+    "start": "node start.mjs",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "^1.1.0",
+    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/dsh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-fs-ssh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-lsp": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-lsp-stdio": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-sandbox-ssh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-sdk-client": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-ssh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-subprocess-ssh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-tool-lsp": "0.2.1-rc.3",
+    "@deepseek-ai/schemastery": "3.18.5",
+    "proper-lockfile": "4.1.2",
+    "diff": "9.0.0",
+    "mdast-util-from-markdown": "2.0.2",
+    "yaml": "2.8.1",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.0",
+    "@types/proper-lockfile": "4.1.4",
+    "esbuild": "0.25.12",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
+  }
+}

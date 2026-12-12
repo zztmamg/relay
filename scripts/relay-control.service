@@ -1,0 +1,21 @@
+[Unit]
+Description=Relay control plane
+Wants=network-online.target
+After=network-online.target docker.service tailscaled.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/relay/control
+EnvironmentFile=/opt/relay/control/data/mvp/config/service.env
+ExecStart=/opt/relay/control/bin/relay-control
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

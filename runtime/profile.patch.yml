@@ -1,0 +1,22 @@
+# Host services needed by the upstream Super-agent Sessions. The SDK profile
+# does not mount these Web-host services itself. No DSH browser UI is mounted.
+- insert:
+    - id: relay-workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: relay-connection
+      name: '@deepseek-ai/dsh-client-connection'
+    - id: relay-file-upload
+      name: '@deepseek-ai/dsh-client-file-upload'
+    - id: relay-session-controller
+      name: '@deepseek-ai/dsh-api-session-controller'
+    - id: relay-workspace-files
+      name: '@deepseek-ai/dsh-api-workspace-files'
+      config:
+        maxBytes: 65536
+        maxFileBytes: 1048576
+    - id: relay-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: standard
+    - id: relay-subagent-model-settings
+      name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'

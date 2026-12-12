@@ -1,0 +1,1043 @@
+openapi: 3.1.1
+info:
+  title: Relay Personal Agent and Agent Team API
+  version: 2026-11-20
+  description: |
+    新产品入口的实际调用契约。Go 管理产品数据，DSH/Super-agent 保存唯一运行事实。
+    普通 Chat 始终私人所有，项目上下文不共享历史。交办不等于批准实施。
+    稳定对象/消息 id 不得换内容重用；版本冲突刷新原对象，结果未知核对或重试原操作。
+    cookie 写请求须满足现有同源/CSRF 校验；Bearer 调用使用相同业务权限。
+    兼容接口及原生运行字段说明见 internal/engine/API.md；本文件不宣称质量验收完成。
+servers: [{url: /}]
+security: [{bearerAuth: []}, {sessionCookie: []}]
+paths:
+  /api/workspaces:
+    get:
+      operationId: listWorkspaces
+      responses:
+        '200': {description: 本人空间，首次访问按既有 WSS 建立默认关联，不调用模型, content: {application/json: {schema: {type: object, required: [workspaces], properties: {workspaces: {type: array, items: {$ref: '#/components/schemas/Workspace'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createWorkspace
+      requestBody: {$ref: '#/components/requestBodies/Workspace'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}:
+    parameters: &workspaceParams [{$ref: '#/components/parameters/WorkspaceId'}]
+    get:
+      operationId: getWorkspace
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: renameWorkspace
+      requestBody: {$ref: '#/components/requestBodies/Workspace'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/assistant:
+    parameters: *workspaceParams
+    get:
+      operationId: getWorkspaceAssistant
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/projects:
+    parameters: *workspaceParams
+    get:
+      operationId: listWorkspaceProjects
+      responses:
+        '200': {$ref: '#/components/responses/Associations'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/projects/{projectId}:
+    parameters: [{$ref: '#/components/parameters/WorkspaceId'}, {$ref: '#/components/parameters/ProjectId'}]
+    put:
+      operationId: associateWorkspaceProject
+      description: 仅改变个人入口，不能加入项目或授予访问权限。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {pinned: {type: boolean, default: false}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Associations'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeWorkspaceProject
+      responses:
+        '200': {$ref: '#/components/responses/Associations'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/memory:
+    parameters: *workspaceParams
+    get:
+      operationId: getWorkspaceMemory
+      responses:
+        '200': {description: Hermes 受管文件的当前正文, content: {application/json: {schema: {$ref: '#/components/schemas/Memory'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/memory/operations:
+    parameters: *workspaceParams
+    post:
+      operationId: operateWorkspaceMemory
+      description: 唯一旧片段 patch/remove，容量失败不删除旧内容。相同 id 返回原写入回执。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, expectedVersion, target, action]
+              properties:
+                id: {$ref: '#/components/schemas/Id'}
+                expectedVersion: {type: integer, minimum: 0}
+                target: {type: string, enum: [user, memory]}
+                action: {type: string, enum: [add, patch, remove]}
+                content: {type: string, maxLength: 10000, default: ''}
+                oldText: {type: string, maxLength: 10000, default: ''}
+      responses:
+        '200': {description: 实际文件操作回执, content: {application/json: {schema: {type: object, required: [id, version, current], properties: {id: {type: string}, version: {type: integer}, reused: {type: boolean}, unchanged: {type: boolean}, current: {$ref: '#/components/schemas/Memory'}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/workspaces/{workspaceId}/history/search:
+    parameters: *workspaceParams
+    get:
+      operationId: searchWorkspaceHistory
+      parameters: [{$ref: '#/components/parameters/Query'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 30, default: 10}}]
+      responses:
+        '200': {$ref: '#/components/responses/Search'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/chats:
+    get:
+      operationId: listChats
+      parameters: [{name: workspaceId, in: query, schema: {type: string}}, {name: projectId, in: query, schema: {type: string}}, {name: archived, in: query, schema: {type: boolean}, description: true 时只列已归档的会话}]
+      responses:
+        '200': {description: 仅本人普通 Chat, content: {application/json: {schema: {type: object, required: [chats], properties: {chats: {type: array, items: {$ref: '#/components/schemas/Conversation'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createChat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, title]
+              properties:
+                id: {$ref: '#/components/schemas/Id'}
+                title: {type: string}
+                workspaceId: {type: string}
+                context: {$ref: '#/components/schemas/ChatContext'}
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/chats/{chatId}:
+    parameters: &chatParams [{$ref: '#/components/parameters/ChatId'}]
+    get:
+      operationId: getChat
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: updateChat
+      description: 本人重命名或归档私人会话。归档只是从列表隐藏，历史保留，仍可搜索和恢复。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer}, title: {type: string, minLength: 1, maxLength: 500}, archived: {type: boolean}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}:
+    parameters: &conversationParams [{$ref: '#/components/parameters/ConversationId'}]
+    get:
+      operationId: getConversation
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/messages:
+    parameters: *conversationParams
+    get:
+      operationId: listConversationMessages
+      parameters:
+        - {name: refresh, in: query, style: form, explode: true, schema: {type: array, maxItems: 100, items: {type: string, maxLength: 300}}, description: 同一对话内需要重新读取投递状态的已有消息ID}
+        - {name: replies, in: query, schema: {type: boolean, default: true}, description: 后续分页可关闭重复读取项目群回复}
+        - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: through, in: query, schema: {type: integer, minimum: 0, default: 0}, description: 0 表示当前末尾；交办来源使用冻结的 discussionThrough}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        '200': {description: 人类消息与原运行时回执；updates为refresh指定的已有消息，不推进新增消息游标；项目群另含同thread的公开回复及显式同步的任务卡片，读取不重试输入, content: {application/json: {schema: {type: object, required: [messages, next, hasMore], properties: {messages: {type: array, items: {$ref: '#/components/schemas/Message'}}, updates: {type: array, items: {$ref: '#/components/schemas/Message'}}, next: {type: integer}, hasMore: {type: boolean}, replies: {type: array, items: {$ref: '#/components/schemas/DiscussionReply'}}, repliesStatus: {type: string, enum: [available, unbound, unconfigured, unavailable]}, taskUpdates: {type: array, items: {$ref: '#/components/schemas/GroupTask'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: submitConversationMessage
+      requestBody: {$ref: '#/components/requestBodies/Message'}
+      responses:
+        '200': {$ref: '#/components/responses/Message'}
+        '202': {$ref: '#/components/responses/Message'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/messages/preview:
+    parameters: *conversationParams
+    post:
+      operationId: previewConversationMessage
+      description: 与提交共用触发规则，不调用模型。人的 @ 用于提醒，无任意 AI 收件人。
+      requestBody: {$ref: '#/components/requestBodies/Message'}
+      responses:
+        '200': {description: 当前服务端计算的触发效果, content: {application/json: {schema: {$ref: '#/components/schemas/MessagePreview'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/follow:
+    parameters: *conversationParams
+    put:
+      operationId: followConversation
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, properties: {following: {type: boolean}, readSequence: {type: integer, minimum: 0}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Follow'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session:
+    parameters: *conversationParams
+    get:
+      operationId: getConversationSession
+      parameters: [{$ref: '#/components/parameters/EventAfter'}, {$ref: '#/components/parameters/EventLimit'}]
+      responses:
+        '200': {$ref: '#/components/responses/Events'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session/events/{sequence}:
+    parameters: [{$ref: '#/components/parameters/ConversationId'}, {$ref: '#/components/parameters/Sequence'}]
+    get:
+      operationId: getConversationEventText
+      parameters: [{$ref: '#/components/parameters/Offset'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 20000, default: 4000}}]
+      responses:
+        '200': {$ref: '#/components/responses/TextPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session/model:
+    parameters: *conversationParams
+    post:
+      operationId: selectConversationModel
+      description: 私人入口按本人归属更换当前Session模型；任务入口仍遵守原项目模型配置权限及终止限制。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, model]
+              properties:
+                provider: {type: string, minLength: 1}
+                model: {type: string, minLength: 1}
+                reasoningEffort: {type: string}
+      responses:
+        '200': {description: 原DSH会话模型选择回执，下次请求生效, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session/queue:
+    parameters: *conversationParams
+    post:
+      operationId: updateConversationQueue
+      description: 只修改本人尚未被原生 Inbox 消费的输入；编辑保留附件，撤回保留已保存讨论及撤回回执。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: [itemId, action], properties: {itemId: {type: string}, action: {type: string, enum: [edit, remove, steer]}, text: {type: string, maxLength: 200000}}}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session/fork:
+    parameters: *conversationParams
+    post:
+      operationId: forkConversation
+      description: 从原生 DSH 事件创建私人 Chat 分支，继承当前所选模型，原会话和已执行操作不回滚。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: [id], properties: {id: {type: string}, atSeq: {type: integer, minimum: 0}}}
+      responses:
+        '200': {description: 新分支, content: {application/json: {schema: {$ref: '#/components/schemas/Conversation'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/conversations/{conversationId}/session/files:
+    parameters: *conversationParams
+    get:
+      operationId: getConversationFiles
+      parameters: [{name: path, in: query, schema: {type: string}}, {name: offset, in: query, schema: {type: integer}}, {name: version, in: query, schema: {type: string}}, {name: download, in: query, schema: {type: boolean}}]
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sessions/{sessionId}/follow:
+    parameters: [{$ref: '#/components/parameters/SessionId'}]
+    get:
+      operationId: followSession
+      description: 原生 DSH 实时公开正文、工具和状态。SSE id 是持久化事件游标；断线使用 Last-Event-ID 或 after 补齐。隐藏的请求头与推理正文不公开。
+      parameters: [{name: after, in: query, schema: {type: integer, minimum: -1}}, {name: Last-Event-ID, in: header, schema: {type: integer, minimum: -1}}]
+      responses:
+        '200': {description: snapshot / events / stream / stream-end / status / error, content: {text/event-stream: {schema: {type: string}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sessions/{sessionId}/attachments/{attachmentId}:
+    parameters: [{$ref: '#/components/parameters/SessionId'}, {name: attachmentId, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getSessionImage
+      description: 图片必须被本人或有权限的项目原会话引用，再由 DSH 校验该图片引用。
+      responses:
+        '200': {description: 原生图片字节, content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/media:
+    post:
+      operationId: uploadAttachment
+      description: 浏览器附件，最大 20 MiB；已有节点文件直接引用节点名和路径，无需上传。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, required: [name, mediaType, data], properties: {name: {type: string, minLength: 1, maxLength: 200}, mediaType: {type: string}, data: {type: string, contentEncoding: base64}}}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/media/{attachmentId}:
+    parameters: &mediaParams [{name: attachmentId, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getAttachmentMetadata
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/media/{attachmentId}/content:
+    parameters: *mediaParams
+    get:
+      operationId: getAttachmentContent
+      description: 本人附件或成功保存到项目讨论后对项目成员可见；二进制输出，不经 JSON 响应上限。
+      responses:
+        '200': {description: 附件字节, content: {application/octet-stream: {schema: {type: string, format: binary}}, image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects:
+    get:
+      operationId: listProjects
+      responses:
+        '200': {description: 当前有权限的逻辑项目, content: {application/json: {schema: {type: object, required: [projects], properties: {projects: {type: array, items: {$ref: '#/components/schemas/Project'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createProject
+      description: 当前沿平台 owner 创建权限；指定 workspaceId 时，在同次持久化中关联至本人空间，重试补齐关联。不自动建立 Agent 或调用模型。项目 owner 可随后转交。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [id, name], properties: {id: {$ref: '#/components/schemas/Id'}, workspaceId: {type: string}, name: {type: string}, description: {type: string}, nodeId: {type: string}, directory: {type: string}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}:
+    parameters: &projectParams [{$ref: '#/components/parameters/ProjectId'}]
+    get:
+      operationId: getProject
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: updateProject
+      requestBody: {$ref: '#/components/requestBodies/ProjectUpdate'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/resources:
+    parameters: *projectParams
+    get:
+      operationId: listProjectResources
+      responses:
+        '200': {description: 项目资源引用及当前版本, content: {application/json: {schema: {type: object, required: [resources, version], properties: {resources: {type: [array, 'null'], items: {$ref: '#/components/schemas/ProjectResource'}}, version: {type: integer}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: replaceProjectResources
+      requestBody: {$ref: '#/components/requestBodies/ProjectUpdate'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/members:
+    parameters: *projectParams
+    get:
+      operationId: listProjectMembers
+      responses:
+        '200': {description: 单一 owner 与 admin/member，空数组兼容原 Go null, content: {application/json: {schema: {type: object, required: [ownerId, admins, members, version], properties: {ownerId: {type: string}, admins: {type: [array, 'null'], items: {type: string}}, members: {type: [array, 'null'], items: {type: string}}, version: {type: integer}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: addProjectMember
+      requestBody: {$ref: '#/components/requestBodies/Member'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+    put:
+      operationId: replaceProjectMembers
+      description: 保留兼容入口；仅项目 owner，全量替换成员并为被移除者登记节点收尾。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion, members], properties: {expectedVersion: {type: integer, minimum: 0}, members: {type: array, items: {type: string}}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/members/{actorId}:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}, {name: actorId, in: path, required: true, schema: {type: string}}]
+    patch:
+      operationId: changeProjectMember
+      description: 转交 owner 或改变角色；admin 不能提升自身或他人为 admin/owner。
+      requestBody: {$ref: '#/components/requestBodies/Member'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: removeProjectMember
+      requestBody: {$ref: '#/components/requestBodies/ExpectedVersion'}
+      responses:
+        '200': {$ref: '#/components/responses/Project'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/leave:
+    parameters: *projectParams
+    post:
+      operationId: leaveProject
+      description: 立即撤销访问，本人节点进入收尾；最后一位 owner 必须先转交。
+      responses:
+        '200': {description: 退出结果及本人收尾记录, content: {application/json: {schema: {type: object, required: [left, shares], properties: {left: {type: boolean}, shares: {type: [array, 'null'], items: {$ref: '#/components/schemas/NodeShare'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/group:
+    parameters: *projectParams
+    get:
+      operationId: getProjectGroup
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/assistant:
+    parameters: *projectParams
+    get:
+      operationId: getProjectAssistant
+      description: 项目成员共用的项目助手对话，首次读取时创建。每条消息都交给项目助手。
+      responses:
+        '200': {$ref: '#/components/responses/Conversation'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks:
+    parameters: *projectParams
+    get:
+      operationId: listProjectTasks
+      responses:
+        '200': {description: 稳定任务入口，运行时不可用仍保留人类资料, content: {application/json: {schema: {type: object, required: [tasks], properties: {tasks: {type: array, items: {$ref: '#/components/schemas/Task'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+    post:
+      operationId: createProjectTask
+      description: discussion 只保存；planning 显式交办 Router，仍等待初始方案批准。
+      requestBody: {$ref: '#/components/requestBodies/Task'}
+      responses:
+        '200': {$ref: '#/components/responses/SavedTask'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}:
+    parameters: &taskParams [{$ref: '#/components/parameters/ProjectId'}, {$ref: '#/components/parameters/TaskId'}]
+    get:
+      operationId: getProjectTask
+      responses:
+        '200': {description: 任务入口与原 Ticket 投影, content: {application/json: {schema: {$ref: '#/components/schemas/Task'}}}}
+        default: {$ref: '#/components/responses/Error'}
+    patch:
+      operationId: updateProjectTask
+      description: 修改人类事项资料，不替换已冻结的交办或批准范围。
+      requestBody: {$ref: '#/components/requestBodies/Task'}
+      responses:
+        '200': {$ref: '#/components/responses/SavedTask'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/collaboration:
+    parameters: *taskParams
+    patch:
+      operationId: updateTaskCollaboration
+      description: 所有项目成员可查看任务；所选参与者加入更新关注，不改变项目访问权限或已冻结执行版本。群同步仅展示任务卡片、关键状态和结果。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, participants, syncToGroup]
+              properties:
+                version: {type: integer, minimum: 0}
+                participants: {type: array, maxItems: 200, uniqueItems: true, items: {type: string}}
+                syncToGroup: {type: boolean}
+      responses:
+        '200': {description: 保存后的任务资料，执行版本不变, content: {application/json: {schema: {$ref: '#/components/schemas/TaskEntry'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/dispatch:
+    parameters: *taskParams
+    post:
+      operationId: dispatchProjectTask
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [version], properties: {version: {type: integer, minimum: 1}}}}}}
+      responses:
+        '200': {description: 原任务入口与冻结交办回执, content: {application/json: {schema: {$ref: '#/components/schemas/TaskEntry'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/approval:
+    parameters: *taskParams
+    post:
+      operationId: decideTaskPlan
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [version, decision], properties: {version: {type: integer, minimum: 1}, decision: {type: string, enum: [approve, reject]}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/questions/{questionId}/answer:
+    parameters: [{$ref: '#/components/parameters/ProjectId'}, {$ref: '#/components/parameters/TaskId'}, {name: questionId, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: answerTaskQuestion
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string, minLength: 1}}}}}}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/pause:
+    parameters: *taskParams
+    post:
+      operationId: pauseProjectTask
+      description: 所有项目成员可暂停；未知停止保持待核对。新输入才可唤醒，解释保持只读。
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/stop:
+    parameters: *taskParams
+    post:
+      operationId: stopProjectTask
+      requestBody: {$ref: '#/components/requestBodies/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/follow:
+    parameters: *taskParams
+    put:
+      operationId: followProjectTask
+      responses:
+        '200': {$ref: '#/components/responses/Follow'}
+        default: {$ref: '#/components/responses/Error'}
+    delete:
+      operationId: unfollowProjectTask
+      responses:
+        '200': {$ref: '#/components/responses/Follow'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/files:
+    parameters: *taskParams
+    get:
+      operationId: getTaskFiles
+      parameters: [{name: path, in: query, schema: {type: string, default: '.'}}, {$ref: '#/components/parameters/Offset'}, {name: version, in: query, schema: {type: string}}, {name: download, in: query, schema: {type: boolean, default: false}}]
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/tasks/{taskId}/changes:
+    parameters: *taskParams
+    get:
+      operationId: getTaskChanges
+      parameters: [{name: scope, in: query, schema: {type: string}}]
+      responses:
+        '200': {$ref: '#/components/responses/RuntimeResult'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/sessions:
+    parameters: *projectParams
+    get:
+      operationId: listProjectSessions
+      responses:
+        '200': {description: 共享 Router/Worker 与内部子会话，加本人的关联 Chat；未绑定或故障仍保留私人Chat目录, content: {application/json: {schema: {type: object, required: [runtime, chats, runtimeStatus], properties: {runtimeStatus: {type: string, enum: [available, unbound, unconfigured, unavailable]}, runtime: {type: object, properties: {sessions: {type: array, items: {$ref: '#/components/schemas/Session'}}}}, chats: {type: array, items: {$ref: '#/components/schemas/Conversation'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sessions/{sessionId}/events:
+    parameters: [{$ref: '#/components/parameters/SessionId'}]
+    get:
+      operationId: getSessionEvents
+      parameters: [{$ref: '#/components/parameters/EventAfter'}, {$ref: '#/components/parameters/EventLimit'}]
+      responses:
+        '200': {$ref: '#/components/responses/Events'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/sessions/{sessionId}/events/{sequence}:
+    parameters: [{$ref: '#/components/parameters/SessionId'}, {$ref: '#/components/parameters/Sequence'}]
+    get:
+      operationId: getSessionEventText
+      description: 沿原Session父链检查本人／项目可见范围，读取公开事件全文，不唤醒会话。
+      parameters: [{$ref: '#/components/parameters/Offset'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 20000, default: 4000}}]
+      responses:
+        '200': {$ref: '#/components/responses/TextPage'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/nodes:
+    parameters: *projectParams
+    get:
+      operationId: listProjectNodes
+      description: 项目成员读取默认节点、已共享节点及本人可添加节点；ready 仅表示接入完成，不表示实时在线。此请求不连接目标机器。
+      responses:
+        '200': {description: 项目节点目录, content: {application/json: {schema: {type: object, required: [nodes], properties: {nodes: {type: array, items: {$ref: '#/components/schemas/ProjectNode'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/nodes/{nodeId}/shares:
+    parameters: &nodeParams [{$ref: '#/components/parameters/NodeId'}]
+    get:
+      operationId: listNodeShares
+      responses:
+        '200': {description: 节点所有者或当前项目成员可见的共享事实, content: {application/json: {schema: {type: object, required: [shares], properties: {shares: {type: array, items: {$ref: '#/components/schemas/NodeShare'}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/nodes/{nodeId}/shares/{projectId}:
+    parameters: &shareParams [{$ref: '#/components/parameters/NodeId'}, {$ref: '#/components/parameters/ProjectId'}]
+    put:
+      operationId: shareNode
+      requestBody: {$ref: '#/components/requestBodies/ExpectedVersion'}
+      responses:
+        '200': {$ref: '#/components/responses/NodeShare'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/nodes/{nodeId}/shares/{projectId}/withdraw:
+    parameters: *shareParams
+    post:
+      operationId: withdrawNodeShare
+      description: 登记收尾意图，不能结束已接工作、暂停或待批准任务，不停止已部署服务。
+      requestBody: {$ref: '#/components/requestBodies/ExpectedVersion'}
+      responses:
+        '200': {$ref: '#/components/responses/NodeShare'}
+        default: {$ref: '#/components/responses/Error'}
+  /api/inbox:
+    get:
+      operationId: getInbox
+      responses:
+        '200': {description: 可见消息、方案、问题与结果的事实投影，不唤醒模型, content: {application/json: {schema: {type: object, required: [notifications, messages, unavailableProjects], properties: {notifications: {type: array, items: {$ref: '#/components/schemas/Notification'}}, messages: {type: array, items: {$ref: '#/components/schemas/Message'}}, unavailableProjects: {type: array, items: {type: string}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/inbox/read:
+    post:
+      operationId: markNotificationsRead
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [ids], properties: {ids: {type: array, minItems: 1, maxItems: 200, items: {type: string}}}}}}}
+      responses:
+        '200': {description: 已读不等于已处理, content: {application/json: {schema: {type: object, required: [read], properties: {read: {type: array, items: {type: string}}}}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/state:
+    get:
+      operationId: getState
+      responses:
+        '200': {description: 兼容的入口快照，历史须从专用接口分页, content: {application/json: {schema: {type: object, required: [revision], properties: {revision: {type: integer}}, additionalProperties: true}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/events:
+    get:
+      operationId: streamResourceChanges
+      description: |
+        SSE 默认消息沿现有 revision 格式；命名 resources 事件 data 为 {revision,projects}。
+        每次按当前成员关系过滤；这是刷新提示，断线/合并/窗口淘汰后以授权 GET 为准，不是业务事件重放日志。
+      responses:
+        '200': {description: SSE stream, content: {text/event-stream: {schema: {type: string}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki:
+    parameters: *projectParams
+    get:
+      operationId: getProjectWiki
+      description: 项目 Wiki 是否启用、所在节点和目录。Wiki 是节点上的 git Markdown 目录，Relay 不另存内容。
+      responses:
+        '200': {description: Wiki 位置, content: {application/json: {schema: {$ref: '#/components/schemas/WikiStatus'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/config:
+    parameters: *projectParams
+    put:
+      operationId: configureProjectWiki
+      description: 项目所有者或管理员启用、停用或更换 Wiki 目录。节点必须是项目已使用的节点；控制主机仅所有者可用。启用时在节点上建立 git 目录；停用保留全部文件。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [enabled], properties: {enabled: {type: boolean}, nodeId: {type: string}, directory: {type: string, description: 节点上的绝对路径}}}}}}
+      responses:
+        '200': {description: 已保存的 Wiki 位置, content: {application/json: {schema: {$ref: '#/components/schemas/WikiStatus'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/pages:
+    parameters: *projectParams
+    get:
+      operationId: listWikiPages
+      description: 全部 Markdown 页面。目录中未提交的外部修改（如 Obsidian）会先记入修改记录。
+      responses:
+        '200': {description: 页面列表, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/page:
+    parameters: *projectParams
+    get:
+      operationId: readWikiPage
+      parameters: [{name: path, in: query, required: true, schema: {type: string}, description: Wiki 内的 Markdown 相对路径}]
+      responses:
+        '200': {description: 页面全文（超过 2 MiB 时 truncated）, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/search:
+    parameters: *projectParams
+    get:
+      operationId: searchWiki
+      description: 不区分大小写的子串匹配，按命中词数排序。
+      parameters: [{$ref: '#/components/parameters/Query'}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}]
+      responses:
+        '200': {description: 命中的页面, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/history:
+    parameters: *projectParams
+    get:
+      operationId: listWikiChanges
+      parameters: [{name: path, in: query, schema: {type: string}, description: 只看这一页；省略为全部}, {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}]
+      responses:
+        '200': {description: 修改记录（git 提交），新的在前, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/change:
+    parameters: *projectParams
+    get:
+      operationId: readWikiChange
+      parameters: [{name: commit, in: query, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: 这次修改的差异文本, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/revert:
+    parameters: *projectParams
+    post:
+      operationId: revertWikiChange
+      description: 项目所有者或管理员撤销一次修改。撤销是一次新的修改，原记录保留。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [commit], properties: {commit: {type: string}}}}}}
+      responses:
+        '200': {description: 已撤销, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+  /api/projects/{projectId}/wiki/notes:
+    parameters: *projectParams
+    post:
+      operationId: saveWikiNote
+      description: 用户把本人私人会话中选定的一条消息保存到 Wiki 的 inbox/。正文由服务端从会话读取；Agent 没有对应工具。
+      requestBody: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [conversationId, seq], properties: {conversationId: {type: string}, seq: {type: integer, minimum: 0}}}}}}
+      responses:
+        '200': {description: 已保存的笔记路径, content: {application/json: {schema: {$ref: '#/components/schemas/WikiResult'}}}}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+    sessionCookie: {type: apiKey, in: cookie, name: relay_token, description: 部署可配置 cookie 名称，写请求沿现有同源校验}
+  parameters:
+    WorkspaceId: {name: workspaceId, in: path, required: true, schema: {type: string}}
+    ChatId: {name: chatId, in: path, required: true, schema: {type: string}}
+    ConversationId: {name: conversationId, in: path, required: true, schema: {type: string}}
+    ProjectId: {name: projectId, in: path, required: true, schema: {type: string}}
+    TaskId: {name: taskId, in: path, required: true, schema: {type: string}, description: 稳定产品入口 ID，不是原 Ticket ID}
+    SessionId: {name: sessionId, in: path, required: true, schema: {type: string}}
+    NodeId: {name: nodeId, in: path, required: true, schema: {type: string}}
+    Sequence: {name: sequence, in: path, required: true, schema: {type: integer, minimum: 0}}
+    Query: {name: query, in: query, schema: {type: string, maxLength: 2000}}
+    Offset: {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+    EventAfter: {name: after, in: query, schema: {type: integer, minimum: -1, default: -1}}
+    EventLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+  requestBodies:
+    Workspace: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [name, expectedVersion], properties: {id: {$ref: '#/components/schemas/Id'}, name: {type: string}, expectedVersion: {type: integer, minimum: 0}}}}}}
+    Message: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/MessageInput'}}}}
+    ProjectUpdate: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}, name: {type: string, minLength: 1, maxLength: 160}, description: {type: string, maxLength: 20000}, resources: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ProjectResource'}}}}}}}
+    Member: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {actorId: {type: string}, expectedVersion: {type: integer, minimum: 0}, role: {type: string, enum: [owner, admin, member, remove], default: member}}}}}}
+    ExpectedVersion: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false, required: [expectedVersion], properties: {expectedVersion: {type: integer, minimum: 0}}}}}}
+    Empty: {required: true, content: {application/json: {schema: {type: object, additionalProperties: false}}}}
+    Task: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TaskInput'}}}}
+  responses:
+    Error:
+      description: 400 无效内容；401 未登录；403 权限不足；404 不存在或不可见；409 版本/运行状态冲突；503 运行时或节点不可用。未知结果保留原请求 ID。
+      content: {application/json: {schema: {type: object, required: [error], properties: {error: {type: string}}}}}
+    Workspace: {description: 个人空间, content: {application/json: {schema: {$ref: '#/components/schemas/Workspace'}}}}
+    Conversation: {description: 已授权对话资料, content: {application/json: {schema: {$ref: '#/components/schemas/Conversation'}}}}
+    Associations: {description: 个人项目关联, content: {application/json: {schema: {type: object, required: [projects], properties: {projects: {type: array, items: {type: object, required: [workspaceId, projectId, pinned], properties: {workspaceId: {type: string}, projectId: {type: string}, pinned: {type: boolean}}}}}}}}}
+    Message: {description: 已保存消息，accepted 仅表示运行时接收，非模型已阅读, content: {application/json: {schema: {$ref: '#/components/schemas/Message'}}}}
+    Follow: {description: 当前用户关注与已读位置, content: {application/json: {schema: {type: object, required: [conversationId, actorId, following, readSequence], properties: {conversationId: {type: string}, actorId: {type: string}, following: {type: boolean}, readSequence: {type: integer}, automatic: {type: boolean, description: 自动参与或仅已读记录；显式关注选择优先}}}}}}
+    Project: {description: 项目资料（保留既有 snake_case 字段）, content: {application/json: {schema: {$ref: '#/components/schemas/Project'}}}}
+    SavedTask: {description: 稳定入口与讨论 ID, content: {application/json: {schema: {type: object, required: [entry, conversationId], properties: {entry: {$ref: '#/components/schemas/TaskEntry'}, conversationId: {type: string}}}}}}
+    RuntimeResult: {description: 原 DSH/Super-agent 操作或文件查询结果，扩展字段沿其原契约，见 API.md, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    NodeShare: {description: 当前共享或收尾状态, content: {application/json: {schema: {$ref: '#/components/schemas/NodeShare'}}}}
+    Search: {description: 授权作用域内全文命中，未命中不表示不存在；须继续读取原文, content: {application/json: {schema: {type: object, properties: {results: {type: array, items: {$ref: '#/components/schemas/SearchHit'}}}, additionalProperties: true}}}}
+    Events: {description: DSH 公开事件投影，不返回内部推理或请求凭据, content: {application/json: {schema: {$ref: '#/components/schemas/EventPage'}}}}
+    TextPage: {description: 原公开事件按字符分页，next_offset=null 表示末尾, content: {application/json: {schema: {type: object, required: [resource, offset, total_chars, next_offset, text], properties: {resource: {type: string}, offset: {type: integer}, total_chars: {type: integer}, next_offset: {type: [integer, 'null']}, text: {type: string}}}}}}
+  schemas:
+    Id: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$'}
+    Workspace:
+      type: object
+      required: [id, ownerId, name, version, assistantId, createdAt]
+      properties:
+        id: {type: string}
+        ownerId: {type: string}
+        name: {type: string}
+        version: {type: integer}
+        assistantId: {type: string}
+        createdAt: {type: string, format: date-time}
+    ChatContext:
+      type: object
+      additionalProperties: false
+      properties: {projectId: {type: string}, nodeId: {type: string}, directory: {type: string}}
+    Conversation:
+      type: object
+      required: [id, kind, title, context, version, createdAt]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [assistant, chat, project_group, project_assistant, task]}
+        ownerId: {type: string}
+        workspaceId: {type: string}
+        projectId: {type: string, description: 共享讨论范围；私人 Chat 使用 context.projectId}
+        taskId: {type: string}
+        sessionId: {type: string}
+        title: {type: string}
+        context: {$ref: '#/components/schemas/ChatContext'}
+        version: {type: integer}
+        createdAt: {type: string, format: date-time}
+        archivedAt: {type: string, format: date-time, description: 已归档的私人会话}
+    Memory:
+      type: object
+      required: [version, user, memory, limits]
+      properties:
+        version: {type: integer}
+        user: {type: string}
+        memory: {type: string}
+        limits: {type: object, required: [user, memory], properties: {user: {type: integer, const: 1375}, memory: {type: integer, const: 2200}}}
+    MessageInput:
+      type: object
+      additionalProperties: false
+      required: [id, text]
+      properties:
+        attachments: { type: array, items: { type: string }, maxItems: 10 }
+        mode: { type: string, enum: [queue, steer] }
+        id: {$ref: '#/components/schemas/Id'}
+        text: {type: string, minLength: 1}
+        replyTo: {type: string}
+        replyEvent: {type: object, additionalProperties: false, required: [sessionId, sequence], properties: {sessionId: {type: string}, sequence: {type: integer, minimum: 0}}}
+        mentions: {type: array, items: {type: string}}
+        mentionAll: {type: boolean}
+        delivery: {type: string, enum: [auto, discussion_only, ai], default: auto}
+    MessagePreview:
+      type: object
+      required: [effect, reason]
+      properties:
+        effect: {type: string, enum: [discussion_only, worker, router, assistant, chat]}
+        reason: {type: string}
+        ticketId: {type: string}
+        threadId: {type: string}
+    DiscussionReply:
+      type: object
+      required: [id, text, kind, createdAt]
+      properties:
+        id: {type: string}
+        text: {type: string}
+        kind: {type: string, enum: [acknowledgement, reply, notice]}
+        ticketId: {type: string}
+        createdAt: {type: string}
+        inputId: {type: string}
+    Message:
+      type: object
+      required: [id, text, delivery, inputId, conversationId, sequence, actorId, source, createdAt, effect, deliveryState]
+      properties:
+        attachments: {type: array, items: {type: string}}
+        mode: {type: string, enum: [queue, steer]}
+        id: {type: string}
+        text: {type: string}
+        delivery: {type: string, enum: [auto, discussion_only, ai]}
+        replyTo: {type: string}
+        replyEvent: {type: object, properties: {sessionId: {type: string}, sequence: {type: integer}}}
+        mentions: {type: array, items: {type: string}}
+        mentionAll: {type: boolean}
+        inputId: {type: string}
+        conversationId: {type: string}
+        sequence: {type: integer}
+        actorId: {type: string}
+        source: {type: string}
+        createdAt: {type: string, format: date-time}
+        effect: {type: string, enum: [discussion_only, worker, router, assistant, chat]}
+        deliveryState: {type: string, enum: [saved, pending, accepted, failed]}
+        ticketId: {type: string}
+        threadId: {type: string}
+        receipt: {type: object, additionalProperties: true}
+        error: {type: string}
+        runtimeDelivery:
+          type: object
+          required: [state]
+          description: GET 的原生回执投影，processed 仅证明相应处理轮结束，不证明理解或目标完成。
+          properties:
+            id: {type: string}
+            inputId: {type: string}
+            ticketId: {type: string}
+            text: {type: string}
+            state: {type: string, enum: [waiting_worker, queued, delivered, processed, failed, unknown, unavailable, withdrawn]}
+            reason: {type: string}
+            decision: {type: string, enum: [ignore, stop, unavailable, filtered], description: 无任务时的原 Router 决定；ignore 表示未建任务，不代表消息发送失败。}
+    ProjectResource:
+      type: object
+      additionalProperties: false
+      required: [id, kind, name]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        kind: {type: string, enum: [repository, directory, reference]}
+        name: {type: string}
+        nodeId: {type: string}
+        path: {type: string}
+        url: {type: string, format: uri}
+    ProjectNode:
+      type: object
+      required: [id, name, primary, owned, manageable, ready]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        primary: {type: boolean}
+        owned: {type: boolean}
+        manageable: {type: boolean, description: 本人所有或具有平台管理员权限}
+        ready: {type: boolean}
+        share: {$ref: '#/components/schemas/NodeShare'}
+    Project:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        path: {type: string}
+        node_id: {type: string}
+        ownerId: {type: string}
+        accessVersion: {type: integer}
+        admins: {type: array, items: {type: string}}
+        members: {type: array, items: {type: string}}
+        resources: {type: array, items: {$ref: '#/components/schemas/ProjectResource'}}
+      additionalProperties: true
+    TaskMessageSelection:
+      type: object
+      additionalProperties: false
+      required: [conversationId, messageIds]
+      properties:
+        conversationId: {type: string}
+        messageIds: {type: array, maxItems: 100, uniqueItems: true, items: {type: string}}
+        replyIds: {type: array, maxItems: 100, uniqueItems: true, items: {type: string}}
+    TaskMessageSource:
+      type: object
+      required: [conversationId, messages]
+      properties:
+        conversationId: {type: string}
+        messages:
+          type: array
+          items:
+            type: object
+            required: [id, kind, text, createdAt]
+            properties:
+              id: {type: string}
+              kind: {type: string, enum: [message, reply]}
+              actorId: {type: string}
+              ticketId: {type: string}
+              text: {type: string}
+              createdAt: {type: string, format: date-time}
+    GroupTask:
+      type: object
+      required: [id, title, status, createdAt]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        status: {type: string}
+        summary: {type: string}
+        createdAt: {type: string, format: date-time}
+        participants: {type: [array, 'null'], items: {type: string}}
+    TaskInput:
+      type: object
+      additionalProperties: false
+      required: [title, goal]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        expectedVersion: {type: integer, minimum: 0}
+        title: {type: string}
+        goal: {type: string}
+        acceptance: {type: string}
+        delivery: {type: string}
+        constraints: {type: string}
+        startMode: {type: string, enum: [discussion, planning], default: discussion}
+        dispatch: {type: boolean, default: false, description: 兼容 planning 布尔入口}
+        source: {$ref: '#/components/schemas/TaskMessageSelection'}
+        participants: {type: array, maxItems: 200, uniqueItems: true, items: {type: string}}
+        syncToGroup: {type: boolean, default: false}
+    TaskEntry:
+      type: object
+      required: [id, projectId, ownerId, version, title, goal, acceptance, delivery, constraints, createdAt, updatedAt]
+      properties:
+        messageSource: {$ref: '#/components/schemas/TaskMessageSource'}
+        participants: {type: [array, 'null'], items: {type: string}}
+        syncToGroup: {type: boolean}
+        collaborationVersion: {type: integer}
+        id: {type: string}
+        projectId: {type: string}
+        ownerId: {type: string}
+        version: {type: integer}
+        title: {type: string}
+        goal: {type: string}
+        acceptance: {type: string}
+        delivery: {type: string}
+        constraints: {type: string}
+        ticketId: {type: string}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+        startFailure: {type: string, description: 上次交办未建立任务的原因；存在时事项仍是可编辑、可重新交办的草稿}
+        start:
+          type: object
+          required: [inputId, threadId, actorId, source, requestedAt]
+          properties:
+            inputId: {type: string}
+            threadId: {type: string}
+            actorId: {type: string}
+            source: {type: string}
+            requestedAt: {type: string, format: date-time}
+            acceptedAt: {type: string, format: date-time}
+            discussionThrough: {type: integer}
+            receipt: {type: object, additionalProperties: true}
+    Task:
+      type: object
+      required: [entry, conversationId, allowedActions, runtimeStatus]
+      properties:
+        entry: {$ref: '#/components/schemas/TaskEntry'}
+        conversationId: {type: string}
+        allowedActions: {type: array, items: {type: string}}
+        runtimeStatus: {type: string, enum: [available, unavailable, unconfigured, unbound]}
+        runtime: {type: object, description: 原 Ticket/Plan/队列/暂停事实，未另建状态机, additionalProperties: true}
+    Session:
+      type: object
+      required: [sessionId, role]
+      properties:
+        sessionId: {type: string}
+        role: {type: string, enum: [router, worker, chat, subagent]}
+        parentSessionId: {type: string}
+        ticketId: {type: string}
+        conversationId: {type: string}
+        activity: {type: string, enum: [running, unknown, unavailable, turn_completed, turn_ended, idle]}
+    EventPage:
+      type: object
+      required: [events, hasMore, nextAfter]
+      properties:
+        sessionId: {type: string}
+        parentSessionId: {type: string}
+        events:
+          type: array
+          items:
+            type: object
+            required: [seq, time, type, data, truncated]
+            properties: {seq: {type: integer}, time: {type: number}, type: {type: string}, data: {type: object, additionalProperties: true}, truncated: {type: boolean}}
+        hasMore: {type: boolean}
+        nextAfter: {type: integer}
+        children: {type: array, items: {type: object, additionalProperties: true}}
+        model: {type: object, additionalProperties: true}
+        facts: {type: array, items: {type: object, additionalProperties: true}}
+      additionalProperties: true
+    NodeShare:
+      type: object
+      required: [nodeId, projectId, ownerId, state, version]
+      properties:
+        nodeId: {type: string}
+        projectId: {type: string}
+        ownerId: {type: string}
+        state: {type: string, enum: [active, draining, withdrawn]}
+        version: {type: integer}
+        requestId: {type: string}
+        reason: {type: string}
+        requestedAt: {type: string, format: date-time}
+        settledAt: {type: string, format: date-time}
+    Notification:
+      type: object
+      required: [id, kind, text, read]
+      properties:
+        id: {type: string, description: 不透明标识，任务通知包含项目归属；原样回传已读接口，不按任务 ID 自行拼接}
+        kind: {type: string, enum: [message, approval, question, problem, result], description: problem 表示任务受阻或失败，需要人介入}
+        title: {type: string, description: 所属任务标题}
+        projectName: {type: string}
+        text: {type: string}
+        read: {type: boolean}
+        projectId: {type: string}
+        taskId: {type: string}
+        conversationId: {type: string}
+        messageId: {type: string}
+        version: {type: integer}
+        questionId: {type: string}
+    SearchHit:
+      type: object
+      properties:
+        id: {type: string}
+        version: {type: string}
+        title: {type: string}
+        content: {type: string}
+        offset: {type: integer}
+        metadata: {type: object, additionalProperties: true}
+      additionalProperties: true
+    WikiStatus:
+      type: object
+      required: [enabled, canManage]
+      properties:
+        enabled: {type: boolean}
+        nodeId: {type: string}
+        directory: {type: string}
+        canManage: {type: boolean, description: 当前用户可否配置 Wiki 和撤销修改}
+    WikiResult:
+      type: object
+      required: [protocol]
+      properties:
+        protocol: {type: integer}
+        pages: {type: array, items: {type: object, required: [path, size, modified], properties: {path: {type: string}, size: {type: integer}, modified: {type: string, format: date-time}}}}
+        hits: {type: array, items: {type: object, required: [path, line, snippet, matches], properties: {path: {type: string}, line: {type: integer}, snippet: {type: string}, matches: {type: integer}}}}
+        changes: {type: array, items: {type: object, required: [commit, author, at, subject], properties: {commit: {type: string}, author: {type: string}, at: {type: string, format: date-time}, subject: {type: string}, files: {type: array, items: {type: string}}}}}
+        path: {type: string}
+        body: {type: string}
+        commit: {type: string}
+        truncated: {type: boolean}

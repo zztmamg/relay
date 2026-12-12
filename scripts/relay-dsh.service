@@ -1,0 +1,25 @@
+[Unit]
+Description=Relay Super-agent and DSH runtime
+Requires=relay-control.service
+After=relay-control.service
+PartOf=relay-control.service
+
+[Service]
+Type=exec
+User=root
+Group=root
+WorkingDirectory=/opt/relay/dsh-runtime
+Environment=PATH=/opt/relay/runtime/git/bin:/opt/relay/runtime/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GIT_EXEC_PATH=/opt/relay/runtime/git/libexec/git-core
+Environment=GIT_TEMPLATE_DIR=/opt/relay/runtime/git/share/git-core/templates
+ExecStart=/opt/relay/runtime/node/bin/node /opt/relay/dsh-runtime/start.mjs /opt/relay/control/data/mvp/config/dsh.json
+ExecStartPost=/opt/relay/runtime/node/bin/node /opt/relay/dsh-runtime/ready.mjs /opt/relay/control/data/mvp/config/dsh.json
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=120
+TimeoutStopSec=90
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

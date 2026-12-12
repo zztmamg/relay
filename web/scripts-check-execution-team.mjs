@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+import { chromium, expect } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { browserOptions } from "./test/browser-options.mjs";
+
+const server = await createServer({ root: fileURLToPath(new URL(".", import.meta.url)), server: { host: "127.0.0.1", port: 0 } });
+await server.listen();
+let browser;
+try {
+  browser = await chromium.launch(browserOptions);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [], apiCalls = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => { if (new URL(request.url()).pathname.startsWith("/api/")) apiCalls.push(request.url()); });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/test/execution-team.html`);
+  const trigger = page.getByRole("button", { name: "执行团队", exact: true }).first();
+  const panel = page.getByRole("dialog", { name: "执行团队成员" });
+  const input = page.getByRole("textbox", { name: "当前输入" });
+  const before = await input.boundingBox();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeVisible();
+  await expect(panel).toBeFocused();
+  await expect(panel.getByRole("heading", { name: "成员 7" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /研究资料.*运行中/ })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /检查实现.*本轮完成/ })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /核对结果.*本轮中断或失败/ })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /等待执行回执.*执行状态待确认/ })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /暂不可读取.*状态不可读取/ })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: /未知模式与状态.*执行状态待确认/ })).toBeDisabled();
+  assert.equal(await panel.getByRole("button", { name: /新建|分配|批准|停止|共享任务/ }).count(), 0);
+  assert.equal(Math.round((await panel.boundingBox()).width), 500);
+  assert.deepEqual(await input.boundingBox(), before);
+  await page.screenshot({ path: "/tmp/relay-execution-team-1280.png" });
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await input.focus();
+  await trigger.hover();
+  await expect(panel).toBeVisible();
+  await expect(input).toBeFocused();
+  await trigger.click();
+  await page.mouse.move(20, 120);
+  await page.waitForTimeout(180);
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: /研究资料.*运行中/ }).click();
+  await expect(page.getByLabel("选中的会话")).toHaveText("research");
+  await expect(panel).toBeHidden();
+  assert.deepEqual(await input.boundingBox(), before);
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  await input.click();
+  await expect(panel).toBeHidden();
+  await expect(input).toBeFocused();
+  await trigger.click();
+  await panel.getByRole("button", { name: "收起执行团队" }).click();
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await page.getByRole("button", { name: "空成员", exact: true }).click();
+  await trigger.click();
+  await expect(panel.getByRole("heading", { name: "成员 1" })).toBeVisible();
+  await expect(panel.getByText("当前会话尚无子会话。")).toBeVisible();
+  assert.equal(Math.round((await panel.boundingBox()).width), 320);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "长名称", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  const narrow = await panel.boundingBox();
+  assert.ok(narrow.x >= 15 && narrow.x + narrow.width <= 375 && narrow.y >= 15 && narrow.y + narrow.height <= 829);
+  assert.equal(await panel.locator(".execution-team-roster").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), 2);
+  assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.screenshot({ path: "/tmp/relay-execution-team-390.png" });
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "许多成员", exact: true }).click();
+  await trigger.click();
+  await expect(panel.getByRole("heading", { name: "成员 36" })).toBeVisible();
+  assert.equal(await panel.locator(".execution-team-body").evaluate(el => el.scrollHeight > el.clientHeight), true);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "有成员", exact: true }).click();
+  await page.getByRole("button", { name: "打开会话窗口", exact: true }).click();
+  await page.locator("dialog").getByRole("button", { name: "执行团队", exact: true }).click();
+  await expect(panel).toBeVisible();
+  assert.equal(await panel.evaluate(el => !!el.closest("dialog")), true);
+  await panel.getByRole("button", { name: /检查实现.*本轮完成/ }).click();
+  await page.getByRole("button", { name: "关闭窗口", exact: true }).click();
+  await expect(page.getByLabel("选中的会话")).toHaveText("review");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(apiCalls, []);
+  console.log("ExecutionTeam: actual child states, navigation, keyboard/hover focus, 500/320px geometry, 390px bounds, scroll, dialog portal and layout stability passed.");
+} finally {
+  await browser?.close();
+  await server.close();
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Relay backup to Cloudflare R2
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/relay/backup.env
+ExecStart=/opt/relay/bin/relay-backup.sh
+Nice=10

@@ -1,0 +1,12 @@
+{
+  "name": "relay-dsh-ssh-validation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@deepseek-ai/dsh-ssh": "0.2.1-rc.3",
+    "@deepseek-ai/dsh-ptc-runtime-node": "0.2.1-rc.3",
+    "@modelcontextprotocol/server-filesystem": "2026.8.31",
+    "typescript": "5.9.3",
+    "typescript-language-server": "5.1.3"
+  }
+}

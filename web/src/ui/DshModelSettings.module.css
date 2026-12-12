@@ -1,0 +1,24 @@
+/*! ModelRow / ModelReasoningEfforts, DeepSeek Harness 0.2.1-rc.3 (MIT, Copyright (c) 2026 DeepSeek).
+ * Adapted from packages/client/ui-settings-models/src/client/ModelsSection.module.css.
+ * Full MIT notice is retained in DshSessionSidebar.module.css, included by the application. */
+.list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.entry { border: .5px solid var(--line); border-radius: 16px; padding: 6px; }
+.row { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) auto auto; align-items: center; gap: 6px; }
+.entry .row > input, .entry .advanced input:not([type="checkbox"]) { width: 100%; min-width: 0; height: 34px; padding: 6px 10px; border: .5px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; line-height: 20px; }
+.entry .row > input { border-color: transparent; background: transparent; }
+.entry .row > input:hover { border-color: var(--line); }
+.iconButton { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-strong); padding: 0; }
+.iconButton:hover:not(:disabled) { background: var(--control-hover); }
+.remove:hover:not(:disabled) { color: var(--red); background: var(--red-soft); }
+.advanced { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 8px 4px 2px; }
+.advanced .field { display: flex; flex-direction: column; min-width: 0; gap: 4px; margin: 0; }
+.field > span, .inputTypes > span, .columnLabels { color: var(--muted-strong); font-size: 12px; line-height: 18px; }
+.entry .field > [role="combobox"] { min-height: 34px; height: 34px; padding: 6px 10px; border-radius: 8px; font-size: 13px; }
+.inputTypes { grid-column: 1/-1; display: flex; align-items: center; gap: 16px; min-width: 0; min-height: 30px; }
+.entry .inputTypes > label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+.entry .inputTypes input { width: 14px; height: 14px; padding: 0; margin: 0; }
+.reasoning { grid-column: 1/-1; display: flex; flex-direction: column; min-width: 0; gap: 6px; }
+.effortRow { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 28px; align-items: center; gap: 6px; }
+.entry .effortRow > [role="combobox"] { width: 100%; min-width: 0; min-height: 34px; height: 34px; font-size: 13px; }
+.addEffort { align-self: flex-start; min-height: 28px; padding: 4px 8px; font-size: 12px; }
+@media(max-width:480px) { .row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 28px 28px; gap: 2px; } .advanced { grid-template-columns: minmax(0,1fr); } }

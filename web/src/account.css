@@ -1,0 +1,38 @@
+/* Account screens reuse the login card and theme tokens. */
+.account-status { min-height: 20px; margin: 4px 0 0; font-size: var(--font-12); line-height: 20px; color: var(--muted, #7b7a85); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-status.is-error { color: #b85f5d; white-space: normal; }
+.account-hint { margin: 12px 0 0; font-size: var(--font-12); line-height: 1.7; color: #8f8e98; }
+.account-hint .text-button { padding: 0; font-size: inherit; text-decoration: underline; }
+.account-settings { display: grid; gap: 28px; max-width: 720px; }
+.account-section { display: grid; gap: 10px; min-width: 0; }
+.account-section h3 { margin: 0; font-size: var(--font-16); }
+.account-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.account-form { display: grid; gap: 12px; max-width: 360px; }
+.account-form label { display: grid; gap: 6px; font-size: var(--font-13); color: #64616f; }
+.account-form input { box-sizing: border-box; width: 100%; height: 39px; padding: 8px 10px; border: 1px solid #dddbe4; border-radius: 7px; background: #fff; font: inherit; color: #454252; }
+.account-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.account-form .account-actions { justify-content: flex-start; }
+.account-link-slot { min-height: 96px; }
+.account-link { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid #dddbe4; border-radius: 8px; background: #fbfbfa; font-size: var(--font-12); color: #64616f; justify-items: start; }
+.account-link code { max-width: 100%; overflow-wrap: anywhere; font-size: var(--font-12); color: #2f2d38; }
+.account-people { list-style: none; margin: 0; padding: 0; display: grid; }
+.account-people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid #ece9f0; }
+.account-people li.is-disabled .account-person { opacity: .55; }
+.account-person { display: grid; gap: 2px; min-width: 0; }
+.account-person small { font-size: var(--font-12); color: #8f8e98; overflow-wrap: anywhere; }
+.account-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-overlay { position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center; padding: 16px; background: rgba(30, 28, 38, .38); }
+.account-overlay-card { width: min(440px, 100%); padding: 22px; border-radius: 12px; background: #fff; box-shadow: 0 18px 50px rgba(30, 28, 38, .22); display: grid; gap: 10px; }
+.account-overlay-card h2 { margin: 0; font-size: var(--font-18, 18px); }
+.account-overlay-card p { margin: 0; font-size: var(--font-14); line-height: 1.7; }
+/* Sits in the sidebar column on a desktop, where nothing else lives at the
+   bottom; a floating card over the page would cover the composer. */
+.setup-guide { position: fixed; left: 64px; bottom: 16px; z-index: 1200; width: 228px; padding: 12px; border: 1px solid #dddbe4; border-radius: 12px; background: #fff; box-shadow: 0 12px 34px rgba(30, 28, 38, .16); font-size: var(--font-12); }
+.setup-guide-head { display: flex; align-items: center; justify-content: space-between; }
+.setup-guide ol { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
+.setup-guide li { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 4px 8px; line-height: 1.5; }
+.setup-guide li .ui-button { grid-column: 2; justify-self: start; height: 26px; padding: 0 10px; font-size: var(--font-12); }
+.setup-guide li.is-done { color: #9a99a3; }
+.setup-guide-mark { width: 16px; height: 16px; border: 1px solid #c9c7d2; border-radius: 50%; display: grid; place-items: center; }
+.setup-guide li.is-done .setup-guide-mark { background: #1f5c45; border-color: #1f5c45; color: #fff; }
+@media (max-width: 900px) { .setup-guide { left: 16px; right: 16px; width: auto; bottom: 150px; } }

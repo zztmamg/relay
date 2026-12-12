@@ -1,0 +1,207 @@
+/*!
+ * Adapted from DeepSeek Harness 0.2.1-rc.3, commit 1f81c047fc48fa190a683e469daa699857e9afe8:
+ * ui-sidebar/SidebarRoot.module.css, ui-workspace/rows/{WorkspaceBrowser,Rows}.module.css
+ * https://github.com/deepseek-ai/deepseek-harness
+ *
+ * MIT License
+ * Copyright (c) 2026 DeepSeek
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+.newSession {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  margin: 0 2px 12px;
+  padding: 8px 12px;
+  border: .5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  overflow: hidden;
+}
+.newSession:hover:not(:disabled) { background: var(--control-hover); }
+.newSession > svg { flex: none; }
+
+.region { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  height: 36px;
+  margin: 2px -4px 4px 0;
+  padding-left: 4px;
+  border-radius: 12px;
+  overflow: hidden;
+  color: var(--muted);
+}
+.label {
+  flex: none;
+  max-width: 45%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  transition: max-width 180ms ease, margin-right 180ms ease, opacity 120ms ease, transform 180ms ease;
+}
+.header[data-searching="true"] .label {
+  max-width: 0;
+  margin-right: -4px;
+  opacity: 0;
+  transform: translateX(-4px);
+  visibility: hidden;
+}
+.searchSlot {
+  flex: 1;
+  max-width: 28px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  transition: max-width 180ms ease;
+}
+.header[data-searching="true"] .searchSlot { max-width: 100%; }
+.search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-strong);
+  cursor: text;
+  overflow: hidden;
+  transition: width 180ms ease, padding 180ms ease, border-color 180ms ease;
+}
+.header[data-searching="true"] .search {
+  width: calc(100% + 4px);
+  height: 30px;
+  margin-inline: -2px;
+  padding: 0 4px 0 0;
+  border: .5px solid var(--line);
+  border-radius: 12px;
+}
+.header[data-searching="true"] .search:focus-within { border-color: var(--focus-border); }
+.searchButton, .clearButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+.searchButton:hover, .clearButton:hover { background: var(--control-hover); }
+.header[data-searching="true"] .searchButton { height: 30px; }
+.header[data-searching="true"] .searchButton:hover { background: transparent; }
+.searchButton:focus-visible, .clearButton:focus-visible { outline-offset: -2px; }
+.searchInput {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.header[data-searching="true"] .searchInput { margin-left: -2px; opacity: 1; pointer-events: auto; }
+.searchInput::placeholder { color: var(--muted); }
+.clearButton { width: 24px; height: 24px; color: var(--muted-strong); }
+
+.list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  padding-bottom: 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.sessionRow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.sessionRow:hover, .sessionRow[aria-current="page"] { background: var(--control-hover); }
+.sessionRow > svg { flex: none; color: var(--muted); }
+.title { flex: 1; min-width: 0; margin: 0 6px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; }
+.project { flex: none; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 18px; color: var(--muted); }
+.empty { flex: none; margin: 0; padding: 16px 12px; font-size: 13px; line-height: 20px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  .label, .searchSlot, .search, .searchInput { transition: none; }
+}
+
+/* Toggles between the chat list and archived chats; collapses while searching. */
+.archiveToggle {
+  flex: none;
+  margin-right: auto;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--font-12);
+}
+.archiveToggle:hover,
+.archiveToggle[aria-pressed="true"] { color: var(--ink); background: var(--control-hover, #f1f0eb); }
+.header[data-searching="true"] .archiveToggle { display: none; }

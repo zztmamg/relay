@@ -1,0 +1,129 @@
+/* Conversation workspace: project navigation, a persistent writing surface,
+   and contextual panels. Shared forms and approval components retain behavior. */
+html,body,#root { min-width:0; }
+.workspace-shell { background:var(--canvas); }
+.workspace-shell .main-content { position:relative; min-width:0; flex:1; display:flex; flex-direction:column; overflow:hidden; background:var(--canvas); }
+.workspace-shell .topbar { height:58px; min-height:58px; padding:0 26px; background:transparent; border-bottom:1px solid #eeeeE7; box-shadow:none; }
+.workspace-shell .topbar-title { display:flex; gap:12px; align-items:center; }.workspace-shell .topbar-title h1 { font-size: var(--font-14); font-weight:500; color:#72766b; }.workspace-shell .topbar-title>span { font-size: var(--font-13); color:#a0a493; border-left:1px solid #dedfd7; padding-left:12px; }
+.workspace-shell .topbar .button { font-size: var(--font-13); height:29px; padding:0 10px; background:transparent; color:#767e6d; border:1px solid #dfe3d5; box-shadow:none; }.workspace-shell .topbar .icon-button { color:#a1a694; }.workspace-shell .button.primary { background:#3e5041; color:#fff; box-shadow:none; border-color:#3e5041; }.workspace-shell .button.secondary { box-shadow:none; }
+/* Task conversations use one optional contextual panel, not nested navigation. */
+.workspace-shell .workbench { margin:0; padding:0; width:100%; max-width:none; flex:1; min-height:0; border:0; border-radius:0; box-shadow:none; background:var(--canvas); }
+/* Existing session: continuous transcript and bottom composer. */
+.workspace-shell .page-content { overflow:auto; flex:1; }.workspace-shell .page-content h2 { font-size: var(--font-23); font-weight:500; }
+@media(max-width:1150px) {.workspace-shell .topbar { padding:0 20px; } }
+
+/* Composer menus use a viewport-anchored portal, independent of scroll clipping. */
+/* Reading and navigating work without leaving the conversation. */.copy-text { display:inline-flex; align-items:center; gap:5px; background:none; border:0; padding:4px; color:#909a85; font-size: var(--font-12); }.copy-text:hover { color:#344a2e; }
+.markdown-message { font-size: var(--font-16); line-height:1.85; color:#394133; overflow-wrap:anywhere; }.markdown-message p { margin:0 0 13px; }.markdown-message h1,.markdown-message h2,.markdown-message h3 { margin:20px 0 12px; line-height:1.45; font-weight:600; font-size: var(--font-17); }.markdown-message h1 { font-size: var(--font-21); }.markdown-message ul,.markdown-message ol { padding-left:23px; margin:12px 0; }.markdown-message li { margin:5px 0; }.markdown-message blockquote { border-left:3px solid #dce3d3; color:#7a866c; margin:15px 0; padding:2px 16px; }.markdown-message a { color:#527847; text-decoration:underline; }.markdown-message code { font:var(--font-14)/1.7 ui-monospace,SFMono-Regular,Menlo,monospace; background:#edf0e8; padding:2px 5px; border-radius:4px; }.message-code { border:1px solid #e0e5d8; background:#f8f9f5; border-radius:8px; margin:14px 0; overflow:hidden; }.message-code pre { margin:0; white-space:pre; overflow:auto; }.message-code pre>code { display:block; padding:14px 16px; background:transparent; border-radius:0; }.code-toolbar { display:flex; align-items:center; justify-content:space-between; padding:7px 12px; border-bottom:1px solid #e7ebdf; color:#89977a; font:var(--font-13)/1.5 system-ui; }.markdown-message table { border-collapse:collapse; display:block; overflow:auto; margin:16px 0; font-size: var(--font-14); }.markdown-message th,.markdown-message td { padding:8px 12px; border:1px solid #e0e5d8; text-align:left; }.markdown-message th { background:#f4f6ef; }.markdown-message hr { border:0; border-top:1px solid #e0e5d8; margin:20px 0; }
+
+/* One content column by default; detail panes are opt-in. */
+/* Keep complete feature entry points visible while the project tree scrolls. */
+
+/* Reflow with the CSS viewport, including browser zoom. */
+.workspace-shell { height:100dvh; min-width:0; }
+.compact-navigation,.navigation-backdrop { display:none; }
+.workspace-navigation { flex:0 0 256px; width:256px; min-width:0; min-height:0; overflow:hidden; }
+@media(min-width:901px) and (max-width:1150px) { .workspace-navigation { flex-basis:228px; width:228px; } }
+.workspace-shell .topbar-title { min-width:0; }.workspace-shell .topbar-title h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media(max-width:900px) {
+ .compact-navigation { display:flex; flex-shrink:0; justify-content:space-between; align-items:center; padding:9px 16px; border-bottom:1px solid var(--line); color:#637457; font:var(--font-14)/1.5 system-ui; }
+ .compact-navigation button { display:flex; align-items:center; gap:9px; background:none; border:0; padding:4px 0; color:inherit; }
+ .workspace-navigation { display:contents; }
+ .navigation-backdrop { display:block; position:fixed; inset:0; z-index:100; background:#222b1e55; border:0; opacity:0; visibility:hidden; pointer-events:none; transition:opacity 200ms ease-out,visibility 0s linear 200ms; }
+ .navigation-open .navigation-backdrop { opacity:1; visibility:visible; pointer-events:auto; transition-delay:0s; }
+ .workspace-shell .main-content { width:100%; }
+ .workspace-shell .topbar { padding:10px 16px; height:auto; min-height:54px; gap:10px; flex-wrap:wrap; }
+ .workspace-shell .page-content { padding:22px 18px; }
+ .workspace-shell .page-toolbar { flex-wrap:wrap; gap:14px; }
+}
+@media(max-width:540px) {
+ .workspace-shell .topbar-title { flex:1; }.workspace-shell .topbar-title h1 { max-width:calc(100vw - 80px); }
+ .workspace-shell .topbar-title>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ .workspace-shell .form-columns { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:900px) {
+ .workspace-shell .settings-section { min-width:0; }
+}
+@media(max-width:540px) {.workspace-shell .settings-section { padding:15px; }
+ .workspace-shell .task-agent-group { padding:15px; }.workspace-shell .task-agent-group>header { flex-wrap:wrap; }
+}
+
+/* Lists must reflow too; removing the page minimum alone leaves cards clipped. */
+.workspace-shell .task-board { min-width:0; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); }
+.workspace-shell .node-grid { grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); }
+@media(max-width:540px) {
+ .workspace-shell .settings-tabs { gap:20px; flex-wrap:nowrap; overflow-x:auto; }
+ .workspace-shell .settings-tabs [role="tab"] { font-size: var(--font-14); }
+ .workspace-shell .node-facts { gap:8px; }
+}
+
+/* Viewport sizing: every flexible ancestor can shrink; only content scrolls. */
+.workspace-shell .main-content,.workspace-shell .page-content { min-height:0; }
+.workspace-shell .topbar { flex:0 0 auto; }
+.task-action-panel { flex:0 0 auto; max-height:38dvh; overflow:auto; padding:12px 24px; border-bottom:1px solid var(--line); background:#fafafa; }
+.task-action-summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; font-size: var(--font-15); line-height:1.7; }
+.task-action-summary span { color:#666; }
+.task-next-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.task-next-actions:empty { display:none; }
+.task-error-detail { font-size: var(--font-14); color:#765439; margin-top:10px; overflow-wrap:anywhere; }
+.task-error-detail p { white-space:pre-wrap; }
+.task-decisions { margin-top:14px; }
+.task-metadata { margin:0 0 24px; padding:4px 8px; }
+.task-metadata dt { color:#777; font-size: var(--font-14); margin-top:16px; }
+.task-metadata dd { margin:6px 0 0; font-size: var(--font-15); line-height:1.7; overflow-wrap:anywhere; }
+@media(max-width:600px) {
+ .task-action-panel { padding:10px 14px; }
+}
+@media(max-height:600px), (max-width:600px) and (max-height:740px) {
+ .workspace-shell .main-content { overflow-y:auto; }
+ .workspace-shell .workbench { flex:none; overflow:visible; min-height:100%; }
+ .workspace-shell .task-action-panel { max-height:none; overflow:visible; }
+}
+.desktop-sidebar-toggle { display:none; }
+@media(min-width:901px) {
+ .sidebar-collapsed .workspace-navigation { flex-basis:0; width:0; }
+ .sidebar-collapsed .desktop-sidebar-toggle { display:grid; place-items:center; position:absolute; z-index:5; top:14px; left:12px; width:32px; height:32px; border:1px solid var(--line); background:var(--canvas); color:var(--muted-strong); padding:0; border-radius:5px; }
+ .sidebar-collapsed .topbar { padding-left:56px; }
+}
+.workspace-shell .markdown-message { color:#343434; }
+
+/* Shared settings geometry and one conversation composer. */
+.workspace-shell .settings-page { width:100%; max-width:1176px; margin-inline:auto; box-sizing:border-box; padding:24px 28px; }
+.workspace-shell .im-settings,.workspace-shell .supplier-settings { width:100%; max-width:none; min-width:0; box-sizing:border-box; }
+.im-config-links { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+.im-settings .im-feedback { margin-top:24px; }
+.im-settings .connection-fields { min-width:0; }
+.im-settings details>summary { cursor:pointer; }
+.im-settings .im-user-link { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.im-settings .connection-fields input { min-height:44px; height:auto; }
+.im-settings .checkbox-label input { min-height:0; width:auto; }
+@media(max-width:700px) {
+ .workspace-shell .settings-page { padding:16px; }
+ .im-settings .settings-pane-heading { align-items:flex-start; flex-direction:column; gap:12px; }
+}
+
+.doctor-summary { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:16px 0; height:112px; box-sizing:border-box; overflow:auto; }
+.doctor-checked-at { height:40px; overflow:auto; }
+.doctor-status { display:inline-flex; white-space:nowrap; align-items:center; gap:5px; padding:4px 8px; border-radius:5px; font-size:var(--font-12); font-weight:500; }
+.doctor-status > svg { flex:none; }
+.doctor-status.passed { color:#28633c; background:#edf6ef; }
+.doctor-status.failed { color:#a02d25; background:#fff0ee; }
+.doctor-status.unverified,.doctor-status.checking { color:#725b1f; background:#faf4e4; }
+.doctor-capability { border-top:1px solid var(--line); }
+.doctor-capability>summary { display:flex; align-items:center; gap:12px; padding:14px 0; cursor:pointer; }
+.doctor-capability>summary .doctor-status { margin-left:auto; }
+.doctor-capability>summary strong { min-width:0; font-weight:500; }
+.doctor-capability>.doctor-check { margin-left:20px; }
+.doctor-check { display:grid; grid-template-columns:120px minmax(0,1fr); align-items:start; gap:16px; padding:14px 0; border-top:1px solid var(--line); }
+.doctor-check p { margin:6px 0; overflow-wrap:anywhere; }
+.doctor-check small,.doctor-time { color:var(--muted); font-size:var(--font-12); }
+.doctor-check .im-config-links { margin-top:8px; }
+@media(max-width:480px){.doctor-check { grid-template-columns:minmax(0,1fr);gap:8px; }.doctor-check>.doctor-status { justify-self:start; }}
+
+@media(prefers-reduced-motion:reduce) {
+ .workspace-navigation,.navigation-backdrop { transition:none; }
+}
+.settings-dialog .project-registration-feedback { position:absolute; top:18px; right:64px; bottom:auto; }
+.mcp-server-card { position:relative; }
+.mcp-server-card .mcp-card-feedback { top:8px; right:8px; bottom:auto; }
+.mcp-status { min-width:7em; white-space:nowrap; }

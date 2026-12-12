@@ -1,0 +1,16 @@
+/* Multica RailWorkspaces: a fixed current-space tile and a portaled menu. */
+.tile.tile { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 9px; background: transparent; }
+.avatar { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--control-selected); color: var(--violet-dark); font-size: 12px; font-weight: 600; line-height: 1; }
+.chevron { position: absolute; bottom: -1px; right: -2px; border-radius: 3px; background: var(--sidebar); color: var(--muted-strong); }
+.status { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; border: 1px solid var(--sidebar); border-radius: 50%; background: var(--amber); }
+.status[data-connected="true"] { background: var(--green); }
+.menu { z-index: 1900; display: flex; flex-direction: column; width: 264px; max-width: calc(100vw - 24px); max-height: min(420px,var(--radix-popover-content-available-height)); padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-md); }
+.heading { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 3px 7px; color: var(--muted); font-size: 12px; }
+.refresh { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-strong); }
+.list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 7px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 13px; text-align: left; }
+.item > svg { flex: none; color: var(--muted-strong); }
+.item:hover, .refresh:hover { background: var(--control-hover); }
+.item[aria-current] { font-weight: 500; }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions { flex: none; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-soft); }

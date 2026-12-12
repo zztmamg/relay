@@ -1,0 +1,10 @@
+{
+  "type":"object",
+  "additionalProperties":false,
+  "required":["action","summary","findings"],
+  "properties":{
+    "action":{"type":"string","enum":["request_review","continue","request_input","stop","advance_delivery"]},
+    "summary":{"type":"string","minLength":1},
+    "findings":{"type":"array","items":{"type":"string"}}
+  }
+}

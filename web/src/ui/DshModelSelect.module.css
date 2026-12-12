@@ -1,0 +1,30 @@
+/*! ModelSelect, DeepSeek Harness 0.2.1-rc.3 (MIT, Copyright (c) 2026 DeepSeek).
+ * Adapted from packages/client/ui-model-selection/src/client/ModelSelect.module.css.
+ * Full MIT notice is retained in DshSessionSidebar.module.css, included by the application. */
+.root { position: relative; display: inline-flex; min-width: 0; max-width: min(360px,45%); }
+.root[data-compact="false"] { margin: 12px 0; }
+.trigger { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; height: 28px; padding: 0 4px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-strong); font-size: 13px; font-weight: 400; line-height: 20px; }
+.trigger:hover:not(:disabled) { background: var(--control-hover); }
+.trigger > svg { flex: none; color: var(--muted); }
+.triggerLabel, .triggerEffort { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.triggerEffort { flex-shrink: 1000; color: var(--muted); }
+.menu { z-index: 1900; display: flex; flex-direction: column; width: max-content; min-width: min(240px,calc(100vw - 24px)); max-width: min(420px,calc(100vw - 24px)); max-height: min(360px,var(--radix-popover-content-available-height)); padding: 4px; overflow: hidden; border: .5px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-md); }
+.option { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px; padding: 5px 7px; border: 0; border-radius: 8px; background: transparent; color: inherit; font-size: 13px; line-height: 20px; text-align: left; }
+.option:hover:not(:disabled), .option:focus-visible { background: var(--control-hover); }
+.option > svg { flex: none; color: var(--muted-strong); }
+.value { min-width: 0; max-width: 240px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heading { display: flex; flex: none; align-items: center; gap: 4px; height: 32px; padding: 0 2px; color: var(--muted-strong); font-size: 12px; }
+.back, .refresh { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 8px; padding: 0; background: transparent; color: inherit; }
+.refresh { margin-left: auto; }
+.back:hover, .refresh:hover:not(:disabled) { background: var(--control-hover); }
+.search { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 5px 7px; color: var(--muted); }
+.search > input { flex: 1; width: 0; min-width: 0; height: 22px; padding: 0; margin: 0; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--ink); font-size: 12px; line-height: 20px; }
+.groups { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.group { margin: 0; }
+.groupLabel { position: sticky; top: 0; z-index: 1; padding: 7px 7px 3px; background: var(--surface); color: var(--muted); font-size: 11px; line-height: 18px; }
+.empty { padding: 12px 8px; color: var(--muted); font-size: 12px; }
+.contextRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 7px 5px; margin-top: 2px; border-top: .5px solid var(--line); color: var(--muted-strong); font-size: 12px; line-height: 18px; }
+.contextBreakdown { flex: 1 0 100%; font-size: 11px; color: var(--muted); line-height: 16px; }
+.feedback { position: fixed; top: 76px; right: 20px; bottom: auto; }
+@media(max-width:700px) { .root { max-width: 45%; } .value { max-width: 180px; } }

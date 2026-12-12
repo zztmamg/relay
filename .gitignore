@@ -1,0 +1,86 @@
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/bin/
+/relay
+/relay-*
+
+# Node / Web
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Local env & data
+.env
+.env.*
+!.env.example
+/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+
+# Local artefacts
+runtime/experiments/
+runtime/lib/
+runtime/node_modules/
+api/node_modules/
+web/.group-chat-test-*/
+web/tsconfig.tsbuildinfo
+.playwright-mcp/
+
+# Local credentials, private settings and verification output
+*.env
+*.env.local
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.kdbx
+id_ed25519*
+id_rsa*
+.ssh/
+.netrc
+.npmrc
+/.local/
+/private/
+/config.local.*
+/runtime/runtime.json
+/runtime/dsh.json
+/runtime/*.local.*
+/runtime/*.patch.local.yml
+/secrets/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.dump
+*.pgdump
+*.bak
+*.tsbuildinfo
+*.tgz
+*.tar.gz
+*.zip
+*.bundle
+*.patch
+*.diff
+production-proof.json
+playwright-report/
+test-results/

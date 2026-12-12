@@ -1,0 +1,10 @@
+import '@deepseek-ai/dsh-api-session-controller'
+import '@deepseek-ai/dsh-session-persistence'
+import '@deepseek-ai/dsh-workspace'
+import '@deepseek-ai/dsh-permission-presets'
+import '@deepseek-ai/dsh-tools'
+import '@deepseek-ai/dsh-system-prompt'
+import '@deepseek-ai/dsh-skill'
+import '@deepseek-ai/dsh-agent-loop'
+import type { SourceHost } from '../vendor/superagent/src/sources/host.ts'
+declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }

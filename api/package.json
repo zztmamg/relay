@@ -1,0 +1,12 @@
+{
+  "name": "relay-api-contract",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "openapi-typescript openapi.yaml -o client-types.d.ts",
+    "check": "openapi-typescript openapi.yaml -o client-types.d.ts --check",
+    "test": "node contract-test.mjs",
+    "test:runtime": "node contract-test.mjs --runtime"
+  },
+  "devDependencies": { "openapi-typescript": "7.13.0", "@redocly/ajv": "8.11.2", "js-yaml": "4.3.2" }
+}

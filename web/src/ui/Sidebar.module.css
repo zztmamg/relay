@@ -1,0 +1,27 @@
+/* Shared secondary sidebar; DSH control geometry in Relay's palette. */
+.panel.panel { display:flex; flex-direction:column; flex:1; width:100%; min-width:0; min-height:0; box-sizing:border-box; padding:0; gap:0; border:0; border-right:1px solid var(--line); background:var(--sidebar); color:var(--ink); font-size:14px; }
+.header { display:flex; flex:none; align-items:center; justify-content:space-between; gap:8px; height:52px; padding:0 12px 0 20px; }
+.header>h2 { flex:1; min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:14px; font-weight:600; line-height:20px; }
+.actions { display:flex; flex:none; align-items:center; gap:2px; }
+.body { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; padding:0 12px 12px; overflow:hidden; }
+.scroll { gap:2px; overflow-y:auto; scrollbar-gutter:stable; scrollbar-width:thin; overscroll-behavior:contain; }
+.scroll>div { flex:none; }
+.navigation { display:flex; flex:none; flex-direction:column; gap:0; margin:0 0 12px; padding:0; }
+.row.row { display:flex; flex:none; align-items:center; justify-content:flex-start; gap:8px; width:100%; min-width:0; min-height:36px; margin:0; padding:7px 8px; border:0; border-radius:12px; background:transparent; color:var(--ink); font-size:14px; font-weight:400; line-height:22px; text-align:left; }
+.row.row:hover,.row.row[aria-current="page"],.row.row[aria-pressed="true"] { background:var(--control-hover); color:var(--ink); }
+.row>svg { flex:none; width:16px; height:16px; }
+.row>span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.projectRow { display:flex; align-items:center; gap:2px; min-width:0; min-height:36px; padding:3px; border-radius:12px; }
+.projectRow:hover { background:var(--control-hover); }
+.projectLink.projectLink { flex:1; width:0; min-height:30px; padding:4px 5px; background:transparent; }
+.projectLink.projectLink:hover,.projectLink.projectLink[aria-current="page"] { background:transparent; }
+.projectLink.projectLink[aria-current="page"] { font-weight:600; }
+.iconButton.iconButton { display:grid; place-items:center; flex:none; width:28px; min-width:28px; height:28px; margin:0; padding:0; border:0; border-radius:8px; background:transparent; color:var(--muted-strong); }
+.iconButton.iconButton:hover:not(:disabled) { background:var(--control-hover); color:var(--ink); }
+.projectRow .iconButton:hover:not(:disabled) { background:var(--control-selected); }
+.toggle>svg { transition:transform 140ms ease; }
+.toggle[aria-expanded="true"]>svg { transform:rotate(180deg); }
+.sections { padding:2px 0 10px 16px; }
+.sections[hidden] { display:none; }
+.empty { flex:none; margin:0; padding:16px 12px; color:var(--muted); font-size:13px; line-height:20px; }
+@media(prefers-reduced-motion:reduce) { .toggle>svg { transition:none; } }

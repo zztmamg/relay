@@ -1,0 +1,36 @@
+/* Multica's application rail and contextual panel, adapted to Relay routes. */
+.relay-workbench { --rail-width:56px; --context-width:244px; --control-radius:6px; --composer-radius:12px; color:var(--ink); }
+.relay-navigation { display:flex; height:100%; min-height:0; }
+.relay-app-rail { width:var(--rail-width); flex:none; display:flex; flex-direction:column; align-items:center; padding:9px 7px; background:var(--sidebar); border-right:1px solid var(--line); gap:16px; }
+.relay-app-rail button { width:36px; height:36px; padding:0; display:grid; place-items:center; border:0; border-radius:8px; background:transparent; color:var(--muted-strong); position:relative; }
+.relay-app-rail button:hover,.relay-app-rail button[aria-current="page"] { background:var(--control-selected); color:var(--violet-dark); }
+.relay-rail-primary { flex:1; min-height:0; overflow:auto; scrollbar-width:none; display:flex; flex-direction:column; gap:8px; }
+.relay-rail-bottom { display:flex; flex-direction:column; gap:7px; }
+.relay-project-menu { z-index:1900; width:168px; max-width:calc(100vw - 24px); padding:5px; border:1px solid var(--line); border-radius:9px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow-md); }
+.relay-project-menu>button { display:flex; justify-content:flex-start; gap:8px; width:100%; min-height:32px; padding:6px 8px; font-size:13px; }
+.relay-project-placeholder { display:flex; flex:1; align-items:center; justify-content:center; flex-direction:column; gap:12px; min-width:0; min-height:0; color:var(--muted); font-size:13px; }
+.relay-workbench>.main-content { min-width:0; min-height:0; flex:1; display:flex; flex-direction:column; background:var(--canvas); }
+.relay-workbench .product-personal,.relay-workbench .product-project { height:100%; flex:1; min-height:0; background:var(--canvas); color:var(--ink); }
+.relay-workbench .topbar { height:48px; min-height:48px; padding:0 22px; }
+.relay-workbench .topbar h1 { font-size:13px; }
+.relay-workbench .compact-navigation { display:none; }
+.relay-workbench .product-section { padding:24px; }
+.relay-workbench .product-project>.product-section { flex:1; min-height:0; overflow:auto; }
+.relay-workbench .product-section h2 { font-size:19px; font-weight:600; letter-spacing:-.4px; }
+.relay-workbench .node-card-head > div:nth-child(2) { min-width:0; flex:1; }
+.relay-workbench .node-card-head h3 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.relay-workbench .node-card-head p { height:2.6em; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.relay-workbench .product-form { border-radius:8px; }
+.relay-workbench .conversation-workspace .product-send { border-radius:50%; }
+.conversation-workspace .product-message footer > button,.conversation-workspace .product-ai > button { border:0; background:transparent; color:var(--muted); }
+.conversation-workspace .product-message footer,.conversation-workspace .product-ai > button { opacity:0; transition:opacity 120ms ease; }
+.conversation-workspace .product-message[data-pending-footer="true"] footer,.conversation-workspace .product-message:hover footer,.conversation-workspace .product-message:focus-within footer,.conversation-workspace .product-ai:hover > button,.conversation-workspace .product-ai:focus-within > button { opacity:1; }
+@media(max-width:900px) {
+ .relay-workbench .compact-navigation { display:flex; height:42px; min-height:42px; padding:0 12px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); font-size:12px; background:var(--canvas); }
+ .relay-workbench .compact-navigation button { border:0; background:none; font-size:12px; padding:4px 0; }
+ .relay-workbench .compact-navigation>span { font:600 14px ui-monospace,monospace; }
+ .conversation-workspace .product-message footer,.conversation-workspace .product-ai > button { opacity:1; }
+}
+@media(max-width:700px) {
+ .relay-workbench .product-section { padding:16px; }
+}

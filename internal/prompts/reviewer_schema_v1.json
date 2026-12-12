@@ -1,0 +1,11 @@
+{
+  "type":"object",
+  "additionalProperties":false,
+  "required":["verdict","summary","findings","candidate_commit"],
+  "properties":{
+    "verdict":{"type":"string","enum":["pass","changes_requested","blocked"]},
+    "summary":{"type":"string","minLength":1},
+    "findings":{"type":"array","items":{"type":"string"}},
+    "candidate_commit":{"type":"string","minLength":1}
+  }
+}
