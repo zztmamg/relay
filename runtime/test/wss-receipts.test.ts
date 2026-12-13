@@ -23,6 +23,9 @@ test('unreadable private Session receipts remain unknown without changing the or
     assert.match(unknown[0]!.reason!, /待核对/)
     error = new ApiSessionNotFound()
     assert.deepEqual((await wss.inputReceipts(['saved', 'absent'])).map(receipt => receipt.state), ['queued', 'unknown'])
+    await assert.rejects(wss.files('.', 0, undefined, false), { status: 409, code: 'session_files_pending' })
+    error = new Error('unrelated storage failure')
+    await assert.rejects(wss.files('.', 0, undefined, false), error)
     assert.deepEqual(wss.store.db.prepare('SELECT * FROM effect').all(), original, 'read-only reconciliation cannot enqueue, drop or replace the original input')
   } finally { await wss.stop(); await rm(directory, { recursive: true, force: true }) }
 })

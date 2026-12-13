@@ -27,6 +27,9 @@ test('ordinary Chat uses native directory tools and preserves the same persisted
  const snapshots=(r:ModelRequest)=>r.messages.filter(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.includes('上工作。目录以 working-directory')))
  const systemText=(r:ModelRequest)=>[r.system??'',...r.messages.filter(m=>m.role==='system').flatMap(m=>m.content).flatMap(b=>b.type==='text'?[b.text]:[])].join('\n')
  assert.equal((await api('PUT','/conversations/chat',config)).status,200)
+ const files = '/conversations/chat/files?path=.'
+ assert.equal((await api('GET',files)).value.kind,'unstarted')
+ assert.equal((await api('GET',files,undefined,'member')).status,404)
  assert.equal((await api('POST','/conversations/chat/inputs',{id:'first',text:'WRITE_FILE',source:'web'})).status,202)
  const before=await until('first');assert.equal(await readFile(join(first,'proof.txt'),'utf8'),'relay-chat')
  const publicSeq=before.events.find((event:any)=>event.type==='assistant/message').seq
@@ -42,6 +45,7 @@ test('ordinary Chat uses native directory tools and preserves the same persisted
  assert.equal((await api('PUT','/conversations/chat',config)).status,200)
  assert.equal((await api('POST','/conversations/chat/inputs',{id:'second',text:'WRITE_FILE',source:'web'})).status,202)
  const after=await until('second');assert.equal(after.sessionId,before.sessionId);assert.ok(after.latestSequence>before.latestSequence);assert.equal(await readFile(join(second,'proof.txt'),'utf8'),'relay-chat')
+ assert.equal((await api('GET',files)).value.directory,second)
  const sent=await requests(),oldRequest=sent.findLast(r=>r.requestId==='first')!,newRequest=sent.find(r=>r.requestId==='second')!
  assert.ok(oldRequest&&newRequest,'capture real DSH requests on both sides of the context switch')
  assert.ok(systemText(oldRequest).includes('你是 Relay 普通 Chat'),'inspect the actual system instructions, including system messages')

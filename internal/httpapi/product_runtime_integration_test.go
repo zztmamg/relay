@@ -349,6 +349,9 @@ func TestSuperagentProductIntegration(t *testing.T) {
 		t.Fatal("missing personal assistant", err)
 	}
 	personal := "/api/conversations/" + assistant.ID
+	if view := call("GET", personal+"/session/files?path=.", owner, nil, 200); !strings.Contains(string(view), `"kind":"unstarted"`) {
+		t.Fatal("new assistant reported files before its first input", string(view))
+	}
 	request := map[string]string{"id": "owner-private", "text": "PRIVATE_OWNER_ONLY WSS_DISPATCH"}
 	var accepted model.DiscussionMessage
 	if err := json.Unmarshal(call("POST", personal+"/messages", owner, request, 202), &accepted); err != nil || accepted.DeliveryState != "accepted" {
@@ -389,6 +392,9 @@ func TestSuperagentProductIntegration(t *testing.T) {
 		return false
 	})
 	call("GET", personal+"/session", owner, nil, 200)
+	if view := call("GET", personal+"/session/files?path=.", owner, nil, 200); !strings.Contains(string(view), `"kind":"directory"`) {
+		t.Fatal("unable to browse the workspace after sending an input", string(view))
+	}
 	f.poll("project handoff plan", func() bool {
 		var page struct{ Tasks []struct{ Runtime ticket } }
 		if err := json.Unmarshal(f.api("GET", tasks, member, nil, 200).Body.Bytes(), &page); err != nil {
@@ -424,5 +430,47 @@ func TestSuperagentProductIntegration(t *testing.T) {
 		if err := os.WriteFile(capture, data, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Reading the file panel must not create a private Session or wake a model.
+func TestPersonalFilesBeforeFirstMessage(t *testing.T) {
+	f := newRuntimeFixture(t)
+	const owner = "fixture-owner"
+	f.api("POST", "/api/workspaces", owner, map[string]any{"id": "fresh", "name": "Fresh", "expectedVersion": 0}, 200)
+	var assistant model.Conversation
+	response := f.api("GET", "/api/workspaces/fresh/assistant", owner, nil, 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &assistant); err != nil || assistant.ID == "" {
+		t.Fatal("missing assistant", err)
+	}
+	base := "/api/conversations/" + assistant.ID + "/session"
+	f.api("GET", base, owner, nil, 200)
+	for range 2 {
+		files := f.api("GET", base+"/files?path=.&offset=0", owner, nil, 200)
+		var view struct{ Kind, Path, Directory, Message string }
+		if err := json.Unmarshal(files.Body.Bytes(), &view); err != nil || view.Kind != "unstarted" || view.Path != "." || view.Directory != "" || view.Message == "" {
+			t.Fatalf("empty panel: %s", files.Body)
+		}
+	}
+	f.api("GET", base+"/files?path=.", "fixture-member", nil, 404)
+	f.api("GET", base+"/files?path=absent&download=true", owner, nil, 409)
+	f.api("POST", base+"/model", owner, map[string]string{"provider": "relay-test", "model": "router-test"}, 200)
+	files := f.api("GET", base+"/files?path=.", owner, nil, 200)
+	var view struct{ Kind, Directory string }
+	expected := filepath.Join(f.dir, "state", "workspaces", "fresh")
+	if err := json.Unmarshal(files.Body.Bytes(), &view); err != nil || view.Kind != "directory" || view.Directory != expected {
+		t.Fatalf("wrong workspace %s", files.Body)
+	}
+	if err := os.WriteFile(filepath.Join(expected, "result.txt"), []byte("workspace proof"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.stop()
+	f.start()
+	result := f.api("GET", base+"/files?path=result.txt", owner, nil, 200)
+	if !strings.Contains(result.Body.String(), "workspace proof") {
+		t.Fatal("missing file after restart")
+	}
+	if trace, err := os.ReadFile(f.requestTrace); err != nil && !os.IsNotExist(err) || len(trace) > 0 {
+		t.Fatal("file access triggered a model", err)
 	}
 }

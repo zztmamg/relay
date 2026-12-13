@@ -7,10 +7,11 @@ import { FeedbackPopover } from "./ui/FeedbackPopover";
 const ChangesPanel = lazy(() => import("./Changes").then(module => ({ default: module.ChangesPanel })));
 
 type Entry = { name: string; path: string; type: string; size?: number; outside: boolean };
-type FileView = { nodeId: string; directory: string; path: string; version: string; size?: number; kind: string;
+type FileView = { nodeId?: string; directory?: string; path: string; version?: string; size?: number; kind: string;
   entries?: Entry[]; nextOffset?: number | null; text?: string; message?: string; bytes?: string };
 
 export function SuperagentFiles({ endpoint, onClose }: { endpoint: string; onClose: () => void }) {
+  const task = /\/tasks\/[^/]+\/files$/.test(endpoint);
   const [view, setView] = useState<FileView>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -24,14 +25,19 @@ export function SuperagentFiles({ endpoint, onClose }: { endpoint: string; onClo
     setBusy(true); setError(""); setNotice("");
     setChanges(false);
     try {
-      const value = await request<FileView>(url(path, { offset: String(offset), ...(offset && view ? { version: view.version } : {}) }), { signal: controller.signal });
+      const value = await request<FileView>(url(path, { offset: String(offset), ...(offset && view?.version ? { version: view.version } : {}) }), { signal: controller.signal });
       if (!controller.signal.aborted) setView(value);
-    } catch (error) { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "文件读取失败"); }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setView(previous => previous?.kind === "unstarted" ? undefined : previous);
+        setError(error instanceof Error ? error.message : "文件读取失败");
+      }
+    }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
   useEffect(() => { void open("."); return () => operation.current?.abort(); }, [endpoint]);
   async function download() {
-    if (!view || busy) return;
+    if (!view?.version || busy) return;
     const controller = operation.current = new AbortController();
     setBusy(true); setError(""); setNotice("");
     try {
@@ -54,23 +60,26 @@ export function SuperagentFiles({ endpoint, onClose }: { endpoint: string; onClo
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
   const parent = view?.path.split("/").slice(0, -1).join("/") || ".";
-  return <SettingsDialog title="任务文件与产物" onClose={onClose}>
+  const location = task ? "任务执行目录" : "会话工作目录";
+  return <SettingsDialog title={task ? "任务文件与产物" : "文件与产物"} onClose={onClose}>
     <div className="sa-files">
       <FeedbackPopover label="文件反馈" items={[
-        ...(busy ? [{ id: "loading", message: "正在读取任务节点…", loading: true }] : []),
+        ...(busy ? [{ id: "loading", message: "正在读取文件…", loading: true }] : []),
         ...(error ? [{ id: "error", message: error, tone: "error" as const }] : []),
         ...(notice ? [{ id: "notice", message: notice }] : []),
       ]}/>
-      <div className="sa-files-location" title={view ? `${view.nodeId} · ${view.directory}/${view.path}` : "任务执行目录"}>
-        {view ? `${view.nodeId} · ${view.path}` : "任务执行目录"}
+      <div className="sa-files-location" title={view?.nodeId && view.directory ? `${view.nodeId} · ${view.directory}/${view.path}` : location}>
+        {view?.nodeId ? `${view.nodeId} · ${view.path}` : location}
       </div>
       <div className="sa-files-actions">
         <Button onClick={() => void open(parent)} disabled={busy || !view || view.path === "."}>上级目录</Button>
         <Button onClick={() => void open(view?.path || ".")} disabled={busy}>重新读取</Button>
-        <Button onClick={() => void download()} disabled={busy || view?.kind !== "file"}>下载原文件</Button>
+        <Button onClick={() => void download()} disabled={busy || view?.kind !== "file" || !view.version}>下载原文件</Button>
       </div>
       <div className="sa-files-content" data-changes={changes || undefined}>
-        {changes && view ? <Suspense fallback={<span role="status">正在加载差异视图…</span>}><ChangesPanel taskId={endpoint.split("/").at(-2)!}
+        {!view ? error && <p>暂时无法读取文件，请稍后重新读取。</p>
+          : view.kind === "unstarted" ? <p role="status">{view.message || "会话还没开始。发送第一条消息后，再来查看文件与产物。"}</p>
+          : task && changes ? <Suspense fallback={<span role="status">正在加载差异视图…</span>}><ChangesPanel taskId={endpoint.split("/").at(-2)!}
           candidate="available" candidateLabel="当前固定提交" revision=""
           endpoint={`${endpoint.replace(/\/files$/, "/changes")}?${new URLSearchParams({ directory: view.path })}`}/></Suspense>
           : view?.kind === "directory" ? <ul>{view.entries?.map(entry => <li key={entry.path}>
@@ -79,8 +88,8 @@ export function SuperagentFiles({ endpoint, onClose }: { endpoint: string; onClo
           </Button><span>{entry.size === undefined ? "" : `${entry.size} B`}</span>
         </li>)}</ul> : view?.text !== undefined ? <pre>{view.text}</pre> : <p>{view?.message || "选择文件查看内容。"}</p>}
       </div>
-      <div className="sa-files-footer"><span title={view?.version}>{view ? `版本 ${view.version}` : ""}</span>
-        <Button disabled={busy || view?.kind !== "directory"} onClick={() => setChanges(value => !value)}>{changes ? "返回文件" : "代码差异"}</Button>
+      <div className="sa-files-footer"><span title={view?.version}>{view?.version ? `版本 ${view.version}` : ""}</span>
+        {task && <Button disabled={busy || view?.kind !== "directory"} onClick={() => setChanges(value => !value)}>{changes ? "返回文件" : "代码差异"}</Button>}
         <Button disabled={busy || changes || view?.kind !== "directory" || view.nextOffset == null} onClick={() => void open(view!.path, view!.nextOffset!)}>更多文件</Button>
       </div>
     </div>

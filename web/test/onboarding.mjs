@@ -24,9 +24,11 @@ const mine = { id: "mine", name: "个人节点", runtime_ready: true, owner_id: 
 const manual = { id: "manual", name: "manual", ssh_host: "node.invalid", runtime_ready: false, owner_id: owner.id, can_manage: true };
 const config = { providers: [{ id: "fixture", models: [{ id: "test" }] }], dingtalk: { enabled: false }, nodes: [shared],
   local_node_visible: true, local_node_ready: true, work_node: "", work_node_ready: false };
-const assistant = { id: "assistant", title: "个人助手", workspaceId: "w", context: {}, kind: "assistant", version: 1 };
+const assistant = { id: "assistant", sessionId: "assistant-session", title: "个人助手", workspaceId: "w", context: {}, kind: "assistant", version: 1 };
 const group = { id: "group", title: "项目群", projectId: project.id, context: {}, kind: "project_group", version: 1 };
-const saved = { id: "saved", title: "历史会话", workspaceId: "w", context: { nodeId: "shared", projectId: "p" }, kind: "chat", version: 1 };
+const saved = { id: "saved", sessionId: "saved-session", title: "历史会话", workspaceId: "w", context: { nodeId: "shared", projectId: "p" }, kind: "chat", version: 1 };
+const unstarted = "会话还没开始。发送第一条消息后，再来查看文件与产物。";
+let fileState = "unstarted";
 const previous = { id: "one", text: "已保存的内容", actorId: owner.id, sequence: 1, createdAt: "2026-12-01T12:00:00Z", deliveryState: "saved", effect: "discussion_only" };
 let actor = member, projects = [project, restricted], needsApproval = false;
 await page.addInitScript(() => {
@@ -63,6 +65,14 @@ await page.route("**/api/**", async route => {
     "/api/nodes/enroll/new": { id: "new", state: "pending" },
   };
   if (fixtures[path]) return reply(fixtures[path]);
+  if (/^\/api\/conversations\/(assistant|saved)\/session$/.test(path))
+    return reply({ sessionId: path.split("/")[3] + "-session", events: [], facts: [], latestSequence: -1, nextAfter: -1, hasMore: false });
+  if (path.endsWith("/session/files")) {
+    if (fileState === "unstarted") return reply({ kind: "unstarted", path: ".", message: unstarted });
+    if (fileState === "pending") return route.fulfill({ status: 409, json: { error: "工作目录准备中，请稍后重新读取。" } });
+    return reply({ kind: "directory", path: ".", nodeId: "mine", directory: "/example", version: "1",
+      entries: [{ name: "example.txt", type: "file", path: "example.txt" }] });
+  }
   if (path === "/api/chats") return reply(req.method() === "GET" ? { chats: [saved] } : saved);
   if (path === "/api/account/work-node") {
     config.work_node = req.postDataJSON().nodeId;
@@ -87,6 +97,33 @@ const select = async (field, name) => {
   await page.getByRole("option", { name, exact: true }).click();
 };
 const checkWidth = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+async function checkConversationFiles() {
+  fileState = "unstarted";
+  const initialWrites = requests.length;
+  const dialog = page.getByRole("dialog", { name: "文件与产物", exact: true });
+  const reload = dialog.getByRole("button", { name: "重新读取" });
+  await button("文件与产物").click();
+  await expect(dialog.getByText(unstarted)).toBeVisible();
+  await expect(dialog).not.toContainText(/undefined|代码差异/);
+  await expect(dialog.locator('[title*="undefined"]')).toHaveCount(0);
+  await expect(button("下载原文件")).toBeDisabled();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const initial = await reload.boundingBox();
+  fileState = "pending";
+  await reload.click();
+  await expect(dialog.getByRole("alert")).toContainText("工作目录准备中");
+  await expect(dialog.getByText(unstarted)).toHaveCount(0);
+  assert.deepEqual(await reload.boundingBox(), initial);
+  await button("收起文件反馈").click();
+  fileState = "ready";
+  await reload.click();
+  await expect(dialog.getByText("example.txt")).toBeVisible();
+  await expect(dialog).not.toContainText(/undefined|代码差异/);
+  assert.deepEqual(await reload.boundingBox(), initial);
+  await button("关闭设置窗口").click();
+  await expect(dialog).toHaveCount(0);
+  assert.equal(requests.length, initialWrites);
+}
 const contrast = async (selector, pseudo = null) => {
   const ratio = await page.locator(selector).first().evaluate((node, pseudo) => {
     const luminance = rgb => rgb.match(/[0-9]+/g).slice(0, 3).map(n => Number(n) / 255)
@@ -136,6 +173,7 @@ try {
   assert.deepEqual(requests.at(-1).body.context, { projectId: project.id, nodeId: "shared", directory: "/project" });
   await editor.fill("共享节点可用");
   await expect(button("发送")).toBeEnabled();
+  await checkConversationFiles();
   needsApproval = true;
   await page.reload();
   await expect(editor).toHaveAttribute("placeholder", /查看历史/);
@@ -165,6 +203,7 @@ try {
   await page.goBack();
   await expect(editor).toHaveValue(/保留草稿/);
   await expect(button("发送")).toBeEnabled();
+  await checkConversationFiles();
 
   actor = owner;
   projects = [];
@@ -225,7 +264,7 @@ try {
   await resize(844, 390);
   await checkWidth();
   assert.deepEqual(errors, []);
-  console.log("Onboarding, private chat access, node setup, contrast and mention keyboard checks passed.");
+  console.log("Onboarding, private chat access, conversation files, node setup, contrast and mention keyboard checks passed.");
 } finally {
   await browser.close();
   await server.close();

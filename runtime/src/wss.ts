@@ -406,7 +406,20 @@ export class Wss {
     return { interrupted: running }
   }
   async files(path:string,offset:number,version:string|undefined,download:boolean) {
-    const inspection=await this.ctx.sessionController.inspect(this.sessionId as SessionId)
+    // The product conversation exists before DSH has a Session. Browsing
+    // files must never create an Agent or fall back to the control host.
+    const id = this.sessionId as SessionId
+    let inspection
+    try { inspection = await this.ctx.sessionController.inspect(id) }
+    catch (error) {
+      if (!(error instanceof ApiSessionNotFound)) throw error
+      const firstPage = (path === '.' || path === '') && offset === 0 && !version && !download
+      if (firstPage && !this.ensuring && !this.ctx.agents.get(id) &&
+          !this.store.keys('input:').length && !await this.ctx.sessionPersistence.stat(id)) {
+        return { kind: 'unstarted', path: '.', message: '会话还没开始。发送第一条消息后，再来查看文件与产物。' }
+      }
+      throw new RelayError(409, 'session_files_pending', '暂时无法读取会话的工作目录，请稍后点击“重新读取”。')
+    }
     await using lease=await this.ctx.agentPresets.acquireScope(inspection.meta.agentPreset)
     const scope=createScope(this.ctx,{}, {parent:lease.key})
     try {

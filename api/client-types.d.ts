@@ -380,6 +380,7 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** @description 仅浏览本人会话的当前工作目录。会话尚未开始时，根目录首屏返回 kind=unstarted 和提示消息，不创建会话。已有输入但目录暂不可读时返回 409。 */
         get: operations["getConversationFiles"];
         put?: never;
         post?: never;
