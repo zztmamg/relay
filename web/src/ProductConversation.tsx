@@ -300,6 +300,8 @@ export function ProductConversation({
     topics,
   );
   const { activateStream } = session;
+  const processModel = tab === "process" && (personal || canChangeModel) ? session.data : undefined;
+  const hasMenuActions = group || projectAssistant || conversation.kind === "chat" || !!processModel;
   const [stopping, setStopping] = useState(false);
   const [editingPending, setEditingPending] = useState<PendingInput>();
   const [loadingHint, setLoadingHint] = useState(false);
@@ -842,21 +844,10 @@ export function ProductConversation({
             <strong>群成员</strong>{members.map(id => <div key={id}><span className="mention-avatar" aria-hidden="true">{Array.from(people.name(id))[0]?.toUpperCase()}</span><span>{people.name(id)}{id === actorId ? "（我）" : ""}</span></div>)}
           </Popover.Content></Popover.Portal>
         </Popover.Root>}
-        <Popover.Root>
+        {hasMenuActions && <Popover.Root>
           <Popover.Trigger asChild><Button variant="icon" aria-label="会话更多操作" title="会话更多操作"><MoreHorizontal size={17} /></Button></Popover.Trigger>
           <Popover.Portal>
             <Popover.Content className="conversation-popover conversation-actions-menu" aria-label="会话操作" align="end" sideOffset={6} collisionPadding={12}>
-        <Button
-          variant="ghost"
-          title={group ? "刷新群聊" : "刷新讨论"}
-          aria-label={group ? "刷新群聊" : "刷新讨论"}
-          onClick={() => {
-            discussion.refresh();
-            session.refresh();
-          }}
-        >
-          <RefreshCw size={15} />{group ? "刷新群聊" : "刷新讨论"}
-        </Button>
         {projectAssistant && tab === "discussion" && <Popover.Close asChild>
           <Button variant="ghost" onClick={() => setTab("process")}>查看项目助手全部处理记录</Button>
         </Popover.Close>}
@@ -904,16 +895,16 @@ export function ProductConversation({
             </Button>
           </>
         )}
-        {tab === "process" && session.data && (personal || canChangeModel) && (
+        {processModel && (
           <SessionModelPicker
-            session={session.data}
+            session={processModel}
             endpoint={`${base}/session/model`}
             compact
           />
         )}
             </Popover.Content>
           </Popover.Portal>
-        </Popover.Root>
+        </Popover.Root>}
         </div>
       </nav>
       {filesOpen&&<SuperagentFiles endpoint={`${base}/session/files`} onClose={()=>setFilesOpen(false)}/>}

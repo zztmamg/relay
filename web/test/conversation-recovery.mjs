@@ -49,6 +49,7 @@ async function open(kind, api, clock = false) {
           this.url = url;
           streams.push(this);
         } else {
+          window.resourceStream = this;
           this.timer = setInterval(() => this.dispatchEvent(new Event("heartbeat")), 20_000);
         }
         queueMicrotask(() => this.onopen?.());
@@ -103,6 +104,7 @@ try {
       const after = Number(url.searchParams.get("after"));
       return ok({ ...session((done ? [...start, ...finish] : start).filter(e => e.seq > after), !done), nextAfter: done ? 7 : 4 });
     }, true);
+    assert.equal(await button(page, "会话更多操作").count(), 0, "no empty menu on a personal assistant");
     await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 1000));
     await emit(page, { type: "snapshot", events: start }, "4");
     await emit(page, { type: "status", running: true });
@@ -180,12 +182,14 @@ try {
   await replies.nth(1).waitFor();
   assert.equal(await page.getByText("相同的正式回答", { exact: true }).count(), 2);
   await button(page, "会话更多操作").click();
+  assert.equal(await button(page, "刷新讨论").count(), 0);
   await button(page, "查看项目助手全部处理记录").click();
   await page.getByText("草稿或其他来源的回答", { exact: true }).waitFor();
   await button(page, "返回对话").click();
   available = false;
-  await button(page, "会话更多操作").click();
-  await button(page, "刷新讨论").click();
+  await page.evaluate(() => window.resourceStream.dispatchEvent(new MessageEvent("resources", {
+    data: JSON.stringify({ topics: ["conversation:c"] }),
+  })));
   await page.getByText("项目助手的回复暂不可读取，已保存讨论不受影响。").waitFor();
   assert.equal(await replies.count(), 2);
   available = true;
