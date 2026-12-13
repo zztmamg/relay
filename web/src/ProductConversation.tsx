@@ -240,7 +240,8 @@ export function ProductConversation({
     if (next.has(key)) next.delete(key); else if (next.size < 100) next.add(key);
     return next;
   });
-  const [filesOpen,setFilesOpen]=useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const filesId = useId();
   const [forkBusy,setForkBusy]=useState(false);
   const forkAt=async(seq:number,redo=false)=>{
     if(redo && sendBlocked)return;
@@ -800,6 +801,7 @@ export function ProductConversation({
     if (el && followingLatest.current) el.scrollTop = el.scrollHeight;
   }, [messages.length, sessionEvents.length, liveAnswer, replies.length, discussion.data?.taskUpdates, tab, lead]);
   return (
+    <>
     <section
       className="product-conversation conversation-workspace"
       aria-label={personal ? "个人会话" : group ? "项目群聊" : projectAssistant ? "项目助手会话" : "任务评论区"}
@@ -835,7 +837,7 @@ export function ProductConversation({
         )}
         </div>}
         <div className="conversation-heading-actions">
-        {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" onClick={()=>setFilesOpen(true)}><FolderOpen size={16}/><span>文件与产物</span></Button>}
+        {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" aria-expanded={filesOpen} aria-controls={filesOpen ? filesId : undefined} onClick={() => setFilesOpen(open => !open)}><FolderOpen size={16}/><span>文件与产物</span></Button>}
         {!group && !projectAssistant && session.data && <TeamPanel session={session.data} onChild={id=>setTeamChild(id)}/>}
         {projectAssistant && tab === "process" && <Button variant="ghost" onClick={() => setTab("discussion")}>返回对话</Button>}
         {group && conversation.projectId && <GroupAccessRequests projectId={conversation.projectId} />}
@@ -907,7 +909,6 @@ export function ProductConversation({
         </Popover.Root>}
         </div>
       </nav>
-      {filesOpen&&<SuperagentFiles endpoint={`${base}/session/files`} onClose={()=>setFilesOpen(false)}/>}
       {teamChild&&<SettingsDialog title="成员对话与工具" onClose={()=>setTeamChild(undefined)}><ProcessView showTeam endpoint={`/api/sessions/${enc(teamChild)}/events`} onError={op.report}/></SettingsDialog>}
       {tab === "process" ? (
         <ProcessView
@@ -1593,5 +1594,7 @@ export function ProductConversation({
         </SettingsDialog>
       )}
     </section>
+    {filesOpen && <SuperagentFiles id={filesId} endpoint={`${base}/session/files`} onClose={() => setFilesOpen(false)} />}
+    </>
   );
 }

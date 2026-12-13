@@ -122,6 +122,21 @@ async function checkConversationFiles() {
   await expect(dialog.locator('[title*="undefined"]')).toHaveCount(0);
   await expect(button("下载原文件")).toBeDisabled();
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  const narrow = page.viewportSize().width < 700;
+  await expect.poll(() => dialog.evaluate(el => el.matches(":modal"))).toBe(narrow);
+  await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  const panel = await dialog.boundingBox();
+  assert.ok(Math.abs(panel.x + panel.width - page.viewportSize().width) < 2);
+  if (!narrow) {
+    const box = await editor.boundingBox();
+    assert.ok(box.x + box.width <= panel.x);
+    const draft = await editor.inputValue();
+    await editor.fill("并排编辑");
+    await editor.fill(draft);
+    const divider = dialog.getByRole("separator");
+    await divider.press("ArrowLeft");
+    await expect.poll(async () => (await dialog.boundingBox()).width).toBe(panel.width + 24);
+  }
   const initial = await reload.boundingBox();
   fileState = "pending";
   await reload.click();
@@ -134,8 +149,10 @@ async function checkConversationFiles() {
   await expect(dialog.getByText("example.txt")).toBeVisible();
   await expect(dialog).not.toContainText(/undefined|代码差异/);
   assert.deepEqual(await reload.boundingBox(), initial);
-  await button("关闭设置窗口").click();
+  if (narrow) await page.mouse.click(2, 300);
+  else await button("关闭文件面板").click();
   await expect(dialog).toHaveCount(0);
+  await expect(button("文件与产物")).toBeFocused();
   assert.equal(requests.length, initialWrites);
 }
 const contrast = async (selector, pseudo = null) => {

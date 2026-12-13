@@ -53,6 +53,13 @@ await page.route("**/api/**", async route => {
   const req = route.request(), path = new URL(req.url()).pathname;
   const reply = (json, status = 200) => route.fulfill({ json, status });
   if (fixtures[path]) return reply(fixtures[path]);
+  if (path.endsWith("/ticket/files")) {
+    const file = new URL(req.url()).searchParams.get("path");
+    const current = { nodeId: "local", path: file, version: "1", directory: "/project" };
+    if (file === "result.txt") return reply({ ...current, kind: "file", text: "文件预览内容" });
+    return reply({ ...current, kind: "directory", entries: [{ name: "result.txt", type: "file", path: "result.txt" }] });
+  }
+  if (path.endsWith("/ticket/changes")) return reply({ task_id: "ticket", scope: "working", files: [], base_commit: "example", version: "1" });
   if (path === "/api/superagent/projects/p") {
     if (req.method() === "PUT") {
       savedConfig = req.postDataJSON();
@@ -137,7 +144,23 @@ try {
   await open("task=one");
   const details = page.getByRole("region", { name: "任务资料" });
   await expect(details).toBeVisible();
+  const files = page.getByRole("dialog", { name: "任务文件与产物" });
+  await button("文件与差异").click();
+  await expect(details).toBeHidden();
+  await expect(files.getByRole("separator")).toBeVisible();
+  await button("代码差异").click();
+  await expect(files.getByText(/基线 example/)).toBeVisible();
+  await button("返回文件").click();
+  await button("result.txt").click();
+  await expect(files.getByText("文件预览内容")).toBeVisible();
   await resize(390);
+  await expect.poll(() => files.evaluate(el => el.matches(":modal"))).toBe(true);
+  await expect(files.getByText("文件预览内容")).toBeVisible();
+  await button("上级目录").click();
+  await expect(button("result.txt")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(files).toHaveCount(0);
+  await expect(button("文件与差异")).toBeFocused();
   await expect(details).toBeHidden();
   await button("任务资料").click();
   await expect(details).toBeVisible();

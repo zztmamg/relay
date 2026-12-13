@@ -258,7 +258,7 @@ try {
   await page.getByText("verified", { exact: true }).waitFor();
   await page
     .getByRole("dialog", { name: "任务文件与产物", exact: true })
-    .getByRole("button", { name: "关闭设置窗口", exact: true })
+    .getByRole("button", { name: "关闭文件面板", exact: true })
     .click();
   checks.push("completed task file button opens actual node artifact");
   await page.getByRole("button", { name: "任务", exact: true }).click();

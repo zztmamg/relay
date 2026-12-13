@@ -13,15 +13,6 @@
 .sa-source{font-size:12px;margin-bottom:12px}.sa-message{font-size:14px;margin:14px 0}
 .sa-child{display:inline-flex;align-items:center;gap:6px;margin:12px 0}.sa-child>svg{flex:none;color:var(--muted)}.sa-turn-state{font-size:12px;color:var(--muted,#686876)}
 /* Personal conversation owns the available height; project ticket rows never apply. */
-.sa-files{position:relative;display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px 22px 22px}
-.sa-files>.ui-feedback-anchor{position:absolute;right:4px;bottom:55px;z-index:5}
-.sa-files-location{height:24px;line-height:24px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
-.sa-files-actions{display:flex;gap:8px;flex-shrink:0}
-.sa-files-content{height:min(50vh,420px);min-height:140px;overflow:auto;scrollbar-gutter:stable;border:1px solid var(--border,#dedee3);border-radius:8px;padding:12px;font-size:13px}
-.sa-files-content[data-changes=true]{padding:0;overflow:hidden}.sa-files-content .professional-changes{height:100%;box-sizing:border-box}.sa-files-content .diff-results{flex:1}.sa-files-content .diff-controls .ui-select{flex:1;min-width:140px}
-.sa-files-content ul{list-style:none;padding:0;margin:0}.sa-files-content li{display:flex;align-items:center;gap:8px;justify-content:space-between}.sa-files-content li button{min-width:0;overflow-wrap:anywhere;text-align:left}.sa-files-content li span{flex-shrink:0;color:var(--muted)}
-.sa-files-content pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}.sa-files-footer{display:flex;align-items:center;gap:8px;height:36px}.sa-files-footer span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px}
-@media(max-width:700px){.sa-files-actions{gap:4px}.sa-files-actions button{padding-inline:8px}}
 .sa-deployments { position:relative; display:flex; flex-direction:column; gap:12px; height:min(690px,calc(100dvh - 150px)); padding:18px 22px; min-height:320px; }
 .sa-deployment-picker { display:grid; grid-template-columns:minmax(0,1fr) 165px; gap:12px; align-items:end; flex:none; }
 .sa-deployment-picker label,.sa-deployment-file-picker { display:grid; gap:6px; min-width:0; }

@@ -153,6 +153,7 @@ export function ProjectWorkspace({
   useEffect(() => {
     let wide = window.innerWidth > 700;
     setShowDetails(wide);
+    setFiles(false);
     setDiscussionRequest(0);
     const resize = () => {
       if (wide === (window.innerWidth > 700)) return;
@@ -168,14 +169,14 @@ export function ProjectWorkspace({
     detailsButton.current?.focus();
   };
   useEffect(() => {
-    if (!showDetails || !taskId || window.innerWidth > 700) return;
+    if (files || !showDetails || !taskId || window.innerWidth > 700) return;
     detailsPanel.current?.focus({ preventScroll: true });
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) closeDetails();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [showDetails, taskId]);
+  }, [files, showDetails, taskId]);
   const op = useOperation();
   const conversation = useResource<Conversation>(
     section === "group"
@@ -231,7 +232,7 @@ export function ProjectWorkspace({
   };
   return (
     <ProjectWikiLinks key={projectId} projectId={projectId}>
-    <section className="product-project" aria-label="项目工作台" data-section={section} data-task={!!taskId} data-details={showDetails}>
+    <section className="product-project" aria-label="项目工作台" data-section={section} data-task={!!taskId} data-details={showDetails && !files}>
       <header className="project-page-header">
         <div className="project-breadcrumb">
           <span>项目</span><ChevronRight size={13}/>
@@ -381,12 +382,12 @@ export function ProjectWorkspace({
                   </Button>
                 )}
                 {task.runtime?.execution?.directory && (
-                  <Button onClick={() => setFiles(true)}>
+                  <Button aria-expanded={files} aria-controls={files ? "task-files" : undefined} onClick={() => setFiles(open => !open)}>
                     <FolderOpen size={15} />
                     文件与差异
                   </Button>
                 )}
-                <Button ref={detailsButton} aria-label="任务资料" title="任务资料" aria-controls="task-details" aria-expanded={showDetails} onClick={()=>setShowDetails(value=>!value)}><PanelRight size={16}/></Button>
+                <Button ref={detailsButton} aria-label="任务资料" title="任务资料" aria-controls="task-details" aria-expanded={showDetails && !files} onClick={() => { setShowDetails(files || !showDetails); setFiles(false); }}><PanelRight size={16}/></Button>
                 <Popover.Root><Popover.Trigger asChild><Button aria-label="更多任务操作" title="更多任务操作"><MoreHorizontal size={18}/></Button></Popover.Trigger><Popover.Portal><Popover.Content className="project-action-menu" sideOffset={6} align="end" collisionPadding={12}>
                   <Popover.Close asChild><Button onClick={() => setEditing(true)}>编辑事项资料</Button></Popover.Close>
                   {task.runtime && <Popover.Close asChild><Button onClick={() => setDeploy(true)}>发布与迁移</Button></Popover.Close>}
@@ -397,7 +398,7 @@ export function ProjectWorkspace({
             <div className="product-task-body" onFocus={event => {
               if (showDetails && window.innerWidth <= 700 && !detailsPanel.current?.contains(event.target)) setShowDetails(false);
             }}>
-              {showDetails && <div aria-hidden="true" className="task-details-backdrop" onClick={closeDetails} />}
+              {showDetails && !files && <div aria-hidden="true" className="task-details-backdrop" onClick={closeDetails} />}
               <div className="product-task-facts" id="task-details" ref={detailsPanel} role="region" aria-label="任务资料" tabIndex={-1}>
                 <div className="project-properties-heading"><strong>任务资料</strong><span>{taskStage(task)}</span>
                   <Button variant="icon" aria-label="关闭任务资料" onClick={closeDetails}><X size={18} /></Button>
@@ -449,6 +450,9 @@ export function ProjectWorkspace({
                   </Button>
                 </div>
               </div>
+              {files && task.runtime && <SuperagentFiles id="task-files" key={task.runtime.id}
+                endpoint={`/api/superagent/projects/${enc(projectId)}/tasks/${enc(task.runtime.id)}/files`}
+                onClose={() => setFiles(false)} />}
               {conversation.data && (
                 <ProductConversation
                   key={conversation.data.id}
@@ -665,12 +669,6 @@ export function ProjectWorkspace({
       )}
       {collaborationOpen && task && <TaskCollaboration key={task.entry.id} projectId={projectId} task={task.entry} members={members} actorId={actorId}
         onClose={() => setCollaborationOpen(false)} onSaved={() => { setCollaborationOpen(false); tasks.refresh(); }} />}
-      {files && task?.runtime && (
-        <SuperagentFiles
-          endpoint={`/api/superagent/projects/${enc(projectId)}/tasks/${enc(task.runtime.id)}/files`}
-          onClose={() => setFiles(false)}
-        />
-      )}
       {editing && task && (
         <CreateTask
           projectId={projectId}
