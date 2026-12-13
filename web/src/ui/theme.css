@@ -1,3 +1,4 @@
+@import "./motion.css";
 /* Shared visual contract. Components keep semantic HTML and use these controls. */
 :root {
  --font-12:12px; --font-13:13px; --font-14:14px; --font-15:15px;
@@ -40,7 +41,7 @@ body { font-size:14px; }
  font-weight:500;
  line-height:1.5;
  text-decoration:none;
- transition:color 140ms ease,background-color 140ms ease,border-color 140ms ease;
+ transition:var(--control-transition);
 }
 .action-link:hover { color:var(--ink); background:var(--control-hover); border-color:var(--control-border-hover); }
 .action-link > svg { flex:none; color:var(--muted); }
@@ -62,7 +63,7 @@ body { font-size:14px; }
 .ui-disclosure-summary::marker { content:""; }
 .ui-disclosure-summary::-webkit-details-marker { display:none; }
 .ui-disclosure-summary:hover { color:var(--ink); }
-.ui-disclosure-chevron { flex:none; color:var(--muted); transition:transform 140ms ease; }
+.ui-disclosure-chevron { flex:none; color:var(--muted); transition:transform var(--motion-control) var(--motion-ease); }
 details[open] > .ui-disclosure-summary > .ui-disclosure-chevron { transform:rotate(90deg); }
 @media(prefers-reduced-motion:reduce) { .ui-disclosure-chevron { transition:none; } }
 button,input,textarea { -webkit-tap-highlight-color:transparent; }
@@ -83,7 +84,7 @@ input:is([type="checkbox"],[type="radio"],[type="range"]):focus-visible { outlin
  color:inherit;
  font:inherit;
  cursor:pointer;
- transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease,box-shadow 140ms ease;
+ transition:var(--control-transition);
 }
 .ui-button:disabled,.ui-button[aria-disabled="true"] { opacity:.45; cursor:not-allowed; }
 .ui-button--secondary,.ui-button--primary,.ui-button--ghost,.ui-button--danger {

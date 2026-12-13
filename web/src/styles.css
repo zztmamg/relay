@@ -178,13 +178,7 @@ textarea::placeholder {
   font-size: var(--font-14);
   font-weight: 700;
   white-space: nowrap;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    transform 0.15s ease;
-}
-.button:hover:not(:disabled) {
-  transform: translateY(-1px);
+  transition: var(--control-transition);
 }
 .button.primary {
   color: #fff;
@@ -247,15 +241,6 @@ textarea::placeholder {
 .text-button:hover {
   color: var(--violet-dark);
 }
-.spin {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .page-content {
   flex: 1;
   min-height: 0;

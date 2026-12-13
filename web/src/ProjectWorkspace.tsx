@@ -31,7 +31,7 @@ import { FeedbackPopover } from "./ui/FeedbackPopover";
 import { SettingsDialog, useHostNames } from "./Connections";
 import { MarkdownMessage } from "./Conversation";
 import { ProductConversation, ProcessView, type SelectedTaskMessages } from "./ProductConversation";
-import { SuperagentFiles } from "./SuperagentFiles";
+import { SuperagentFiles, useFilePanel } from "./SuperagentFiles";
 import { WikiPanel } from "./Wiki";
 import { ProjectWikiLinks } from "./WikiLinks";
 import { Deployments } from "./Deployments";
@@ -137,7 +137,6 @@ export function ProjectWorkspace({
   );
   const [create, setCreate] = useState(false),
     [editing, setEditing] = useState(false),
-    [files, setFiles] = useState(false),
     [deploy, setDeploy] = useState(false),
     [tools, setTools] = useState(false),
     [stop, setStop] = useState(false);
@@ -146,20 +145,25 @@ export function ProjectWorkspace({
   const [filter, setFilter] = useState("all");
   const [layout, setLayout] = useState<"list" | "board">("list");
   const [query, setQuery] = useState("");
-  const [showDetails, setShowDetails] = useState(() => window.innerWidth > 700);
+  const filePanel = useFilePanel();
+  const files = filePanel.mounted;
+  // Changing breakpoints must not move a focused approval target after navigation.
+  const [details, setDetails] = useState(() => ({ visible: window.innerWidth > 700, animate: false }));
+  const showDetails = details.visible;
+  const setShowDetails = (visible: boolean) => setDetails({ visible, animate: true });
   const detailsButton = useRef<HTMLButtonElement>(null);
   const detailsPanel = useRef<HTMLDivElement>(null);
   const [discussionRequest, setDiscussionRequest] = useState(0);
   useEffect(() => {
     let wide = window.innerWidth > 700;
-    setShowDetails(wide);
-    setFiles(false);
+    setDetails({ visible: wide, animate: false });
+    filePanel.reset();
     setDiscussionRequest(0);
     const resize = () => {
       if (wide === (window.innerWidth > 700)) return;
       wide = !wide;
       if (!wide && detailsPanel.current?.contains(document.activeElement)) detailsButton.current?.focus();
-      setShowDetails(wide);
+      setDetails({ visible: wide, animate: false });
     };
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
@@ -232,7 +236,7 @@ export function ProjectWorkspace({
   };
   return (
     <ProjectWikiLinks key={projectId} projectId={projectId}>
-    <section className="product-project" aria-label="项目工作台" data-section={section} data-task={!!taskId} data-details={showDetails && !files}>
+    <section className="product-project" aria-label="项目工作台" data-section={section} data-task={!!taskId} data-details={showDetails} data-animate-details={details.animate && !files || undefined}>
       <header className="project-page-header">
         <div className="project-breadcrumb">
           <span>项目</span><ChevronRight size={13}/>
@@ -382,12 +386,12 @@ export function ProjectWorkspace({
                   </Button>
                 )}
                 {task.runtime?.execution?.directory && (
-                  <Button aria-expanded={files} aria-controls={files ? "task-files" : undefined} onClick={() => setFiles(open => !open)}>
+                  <Button aria-expanded={filePanel.open} aria-controls={files ? "task-files" : undefined} onClick={filePanel.toggle}>
                     <FolderOpen size={15} />
                     文件与差异
                   </Button>
                 )}
-                <Button ref={detailsButton} aria-label="任务资料" title="任务资料" aria-controls="task-details" aria-expanded={showDetails && !files} onClick={() => { setShowDetails(files || !showDetails); setFiles(false); }}><PanelRight size={16}/></Button>
+                <Button ref={detailsButton} aria-label="任务资料" title="任务资料" aria-controls="task-details" aria-expanded={showDetails && !files} onClick={() => { setShowDetails(files || !showDetails); filePanel.close(); }}><PanelRight size={16}/></Button>
                 <Popover.Root><Popover.Trigger asChild><Button aria-label="更多任务操作" title="更多任务操作"><MoreHorizontal size={18}/></Button></Popover.Trigger><Popover.Portal><Popover.Content className="project-action-menu" sideOffset={6} align="end" collisionPadding={12}>
                   <Popover.Close asChild><Button onClick={() => setEditing(true)}>编辑事项资料</Button></Popover.Close>
                   {task.runtime && <Popover.Close asChild><Button onClick={() => setDeploy(true)}>发布与迁移</Button></Popover.Close>}
@@ -398,8 +402,8 @@ export function ProjectWorkspace({
             <div className="product-task-body" onFocus={event => {
               if (showDetails && window.innerWidth <= 700 && !detailsPanel.current?.contains(event.target)) setShowDetails(false);
             }}>
-              {showDetails && !files && <div aria-hidden="true" className="task-details-backdrop" onClick={closeDetails} />}
-              <div className="product-task-facts" id="task-details" ref={detailsPanel} role="region" aria-label="任务资料" tabIndex={-1}>
+              <div aria-hidden="true" className="task-details-backdrop" onClick={closeDetails} />
+              <div className="product-task-facts" inert={!showDetails || files} id="task-details" ref={detailsPanel} role="region" aria-label="任务资料" tabIndex={-1}>
                 <div className="project-properties-heading"><strong>任务资料</strong><span>{taskStage(task)}</span>
                   <Button variant="icon" aria-label="关闭任务资料" onClick={closeDetails}><X size={18} /></Button>
                 </div>
@@ -452,7 +456,7 @@ export function ProjectWorkspace({
               </div>
               {files && task.runtime && <SuperagentFiles id="task-files" key={task.runtime.id}
                 endpoint={`/api/superagent/projects/${enc(projectId)}/tasks/${enc(task.runtime.id)}/files`}
-                onClose={() => setFiles(false)} />}
+                panelState={filePanel} />}
               {conversation.data && (
                 <ProductConversation
                   key={conversation.data.id}

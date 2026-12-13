@@ -2,6 +2,9 @@
 .relay-workbench .product-task-body:has(> .sa-files[open]:not(:modal)) {
   display: flex;
   flex-direction: row;
+  /* show() focuses a button during entry. A hidden overflow container
+     would scroll the entire conversation to bring it into view. */
+  overflow: clip;
 }
 .sa-files[open] {
   position: relative;
@@ -12,6 +15,7 @@
   flex-direction: column;
   box-sizing: border-box;
   align-self: stretch;
+  width: var(--file-width);
   margin: 0;
   padding: 0;
   height: auto;
@@ -28,14 +32,32 @@
 .sa-files:modal {
   position: fixed;
   inset: 0 0 0 auto;
-  width: min(460px, 94vw) !important;
+  width: min(460px, 94vw);
   height: 100dvh;
   box-shadow: -6px 0 36px #20261c21;
 }
-.sa-files::backdrop { background: #20261c42; }
-@media (prefers-reduced-motion: no-preference) {
-  .sa-files[open] { animation: files-enter 180ms ease-out; }
-  @keyframes files-enter { from { transform: translateX(100%); } }
+/* On desktop the right edge moves with the conversation's available space.
+   A task can already have a details column. Reserve that width on return. */
+@media (min-width: 701px) {
+  .product-project[data-details="true"] .product-task-body > .sa-files:not(:modal) { --reserved: var(--details-width); }
+}
+.sa-files[open] {
+  transition: margin-right var(--motion-panel) var(--motion-ease), translate var(--motion-panel) var(--motion-ease);
+}
+.sa-files[open]:not(:modal)[data-closing] {
+  margin-right: calc(var(--reserved, 0px) - var(--file-width));
+  translate: var(--reserved, 0px) 0;
+}
+.sa-files:modal[data-closing] { translate: 100% 0; }
+.sa-files::backdrop { background: #20261c42; transition: opacity var(--motion-panel) var(--motion-ease); }
+.sa-files[data-closing]::backdrop { opacity: 0; }
+@starting-style {
+  .sa-files[open]:not(:modal) {
+    margin-right: calc(var(--reserved, 0px) - var(--file-width));
+    translate: var(--reserved, 0px) 0;
+  }
+  .sa-files:modal { translate: 100% 0; }
+  .sa-files:modal::backdrop { opacity: 0; }
 }
 .sa-files-divider {
   position: absolute;

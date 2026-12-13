@@ -1,0 +1,46 @@
+/* Distances belong to their surfaces. All timings live here. */
+:root {
+  --motion-control: 120ms;
+  --motion-surface: 160ms;
+  --motion-panel: 200ms;
+  --motion-ease: cubic-bezier(.2, 0, 0, 1);
+  --motion-turn: 1s;
+  --motion-highlight: 1.2s;
+  --control-transition: background-color var(--motion-control) var(--motion-ease),
+    border-color var(--motion-control) var(--motion-ease), color var(--motion-control) var(--motion-ease),
+    box-shadow var(--motion-control) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-control: 0s;
+    --motion-surface: 0s;
+    --motion-panel: 0s;
+  }
+}
+
+@keyframes relay-fade-in { from { opacity: 0; } }
+@keyframes relay-spin { to { transform: rotate(360deg); } }
+@keyframes relay-highlight { from { background-color: var(--control-selected); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Opacity leaves dialog geometry and Radix's collision positioning intact. */
+  .settings-dialog[open], .settings-dialog[open]::backdrop, .account-overlay {
+    animation: relay-fade-in var(--motion-surface) var(--motion-ease);
+  }
+  [data-radix-popper-content-wrapper] > [data-side][data-state="open"],
+  .mention-suggestions, .agent-tool-details {
+    animation: relay-fade-in var(--motion-control) var(--motion-ease);
+  }
+  .spin, .execution-team-member[data-activity="running"] .execution-team-icon {
+    animation: relay-spin var(--motion-turn) linear infinite;
+  }
+  .history-target { animation: relay-highlight var(--motion-highlight) var(--motion-ease); }
+}
+
+:where(input, textarea, summary, .ui-select-option, .conversation-popover button, .product-composer) {
+  transition: var(--control-transition);
+}
+.agent-tool-summary > svg, .node-row-expand svg {
+  transition: transform var(--motion-control) var(--motion-ease);
+}

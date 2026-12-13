@@ -29,7 +29,7 @@ html,body,#root { min-width:0; }
  .compact-navigation { display:flex; flex-shrink:0; justify-content:space-between; align-items:center; padding:9px 16px; border-bottom:1px solid var(--line); color:#637457; font:var(--font-14)/1.5 system-ui; }
  .compact-navigation button { display:flex; align-items:center; gap:9px; background:none; border:0; padding:4px 0; color:inherit; }
  .workspace-navigation { display:contents; }
- .navigation-backdrop { display:block; position:fixed; inset:0; z-index:100; background:#222b1e55; border:0; opacity:0; visibility:hidden; pointer-events:none; transition:opacity 200ms ease-out,visibility 0s linear 200ms; }
+ .navigation-backdrop { display:block; position:fixed; inset:0; z-index:100; background:#222b1e55; border:0; opacity:0; visibility:hidden; pointer-events:none; transition:opacity var(--motion-panel) var(--motion-ease),visibility 0s linear var(--motion-panel); }
  .navigation-open .navigation-backdrop { opacity:1; visibility:visible; pointer-events:auto; transition-delay:0s; }
  .workspace-shell .main-content { width:100%; }
  .workspace-shell .topbar { padding:10px 16px; height:auto; min-height:54px; gap:10px; flex-wrap:wrap; }

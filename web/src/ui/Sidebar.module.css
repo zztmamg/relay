@@ -19,7 +19,7 @@
 .iconButton.iconButton { display:grid; place-items:center; flex:none; width:28px; min-width:28px; height:28px; margin:0; padding:0; border:0; border-radius:8px; background:transparent; color:var(--muted-strong); }
 .iconButton.iconButton:hover:not(:disabled) { background:var(--control-hover); color:var(--ink); }
 .projectRow .iconButton:hover:not(:disabled) { background:var(--control-selected); }
-.toggle>svg { transition:transform 140ms ease; }
+.toggle>svg { transition:transform var(--motion-control) var(--motion-ease); }
 .toggle[aria-expanded="true"]>svg { transform:rotate(180deg); }
 .sections { padding:2px 0 10px 16px; }
 .sections[hidden] { display:none; }

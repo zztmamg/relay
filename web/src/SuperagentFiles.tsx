@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { request } from "./api";
 import { ArrowUp, ChevronRight, Download, FileText, Folder, FolderOpen, GitCompare, RefreshCw, X } from "lucide-react";
 import "./SuperagentFiles.css";
@@ -14,8 +14,33 @@ type FileView = { nodeId?: string; directory?: string; path: string; version?: s
 const MIN_WIDTH = 340;
 const CHAT_WIDTH = 480;
 
-export function SuperagentFiles({ id, endpoint, onClose }: { id: string; endpoint: string; onClose: () => void }) {
-  const panel = useRef<HTMLDialogElement>(null);
+// Keep the native dialog mounted only until its own slide finishes. A second
+// toggle can reverse the transition without losing the preview or focus.
+export function useFilePanel() {
+  const [state, setState] = useState<"open" | "closing" | "closed">("closed");
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (state !== "closing") return;
+    const animations = ref.current?.getAnimations() ?? [];
+    if (!animations.length) { setState("closed"); return; }
+    let active = true;
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (active) setState("closed");
+    });
+    return () => { active = false; };
+  }, [state]);
+  return {
+    ref, mounted: state !== "closed", open: state === "open",
+    toggle: () => setState(current => current === "open" ? "closing" : "open"),
+    close: () => setState(current => current === "open" ? "closing" : current),
+    reset: () => setState("closed"),
+  };
+}
+
+export function SuperagentFiles({ id, endpoint, panelState }: {
+  id: string; endpoint: string; panelState: ReturnType<typeof useFilePanel>;
+}) {
+  const { ref: panel, open: expanded, close: onClose } = panelState;
   const [preferred, setPreferred] = useState(420);
   const [maximum, setMaximum] = useState(680);
   const width = Math.min(preferred, maximum);
@@ -110,7 +135,8 @@ export function SuperagentFiles({ id, endpoint, onClose }: { id: string; endpoin
   const path = view && view.path !== "." ? view.path : "";
   const label = path || location;
   const canDownload = view?.kind === "file" && !!view.version;
-  return <dialog id={id} ref={panel} className="sa-files" aria-label={title} style={{ width }}
+  return <dialog id={id} ref={panel} className="sa-files" aria-label={title} data-closing={!expanded || undefined}
+    style={{ "--file-width": width + "px" } as CSSProperties}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => {
       if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
@@ -163,7 +189,7 @@ export function SuperagentFiles({ id, endpoint, onClose }: { id: string; endpoin
         event.currentTarget.setPointerCapture(event.pointerId);
         drag.current = { x: event.clientX, width };
       }}
-      onPointerMove={event => { if (drag.current) resize(drag.current.width + drag.current.x - event.clientX); }}
+      onPointerMove={event => { if (expanded && drag.current) resize(drag.current.width + drag.current.x - event.clientX); }}
       onLostPointerCapture={() => { drag.current = null; }}
       onDoubleClick={() => setPreferred(420)}
       onKeyDown={event => {

@@ -70,7 +70,7 @@
   font-size: 14px;
   font-weight: 400;
   line-height: 20px;
-  transition: max-width 180ms ease, margin-right 180ms ease, opacity 120ms ease, transform 180ms ease;
+  transition: max-width var(--motion-panel) var(--motion-ease), margin-right var(--motion-panel) var(--motion-ease), opacity var(--motion-control) var(--motion-ease), transform var(--motion-panel) var(--motion-ease);
 }
 .header[data-searching="true"] .label {
   max-width: 0;
@@ -86,7 +86,7 @@
   display: flex;
   align-items: center;
   margin-left: auto;
-  transition: max-width 180ms ease;
+  transition: max-width var(--motion-panel) var(--motion-ease);
 }
 .header[data-searching="true"] .searchSlot { max-width: 100%; }
 .search {
@@ -103,7 +103,7 @@
   color: var(--muted-strong);
   cursor: text;
   overflow: hidden;
-  transition: width 180ms ease, padding 180ms ease, border-color 180ms ease;
+  transition: width var(--motion-panel) var(--motion-ease), padding var(--motion-panel) var(--motion-ease), border-color var(--motion-panel) var(--motion-ease);
 }
 .header[data-searching="true"] .search {
   width: calc(100% + 4px);
@@ -148,7 +148,7 @@
   color: var(--ink);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease;
+  transition: opacity var(--motion-control) var(--motion-ease);
 }
 .header[data-searching="true"] .searchInput { margin-left: -2px; opacity: 1; pointer-events: auto; }
 .searchInput::placeholder { color: var(--muted); }

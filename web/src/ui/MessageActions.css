@@ -1,4 +1,4 @@
-.message-actions-trigger { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; min-height:26px; padding:0; border:0; border-radius:5px; background:transparent; color:var(--muted-strong); opacity:0; pointer-events:none; transition:opacity 120ms ease; }
+.message-actions-trigger { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; min-height:26px; padding:0; border:0; border-radius:5px; background:transparent; color:var(--muted-strong); opacity:0; pointer-events:none; transition:opacity var(--motion-control) var(--motion-ease); }
 .message-actions-trigger:hover,.message-actions-trigger[data-state="open"] { background:var(--control-hover); }
 .product-message:hover .message-actions-trigger,.product-message:focus-within .message-actions-trigger,.sa-message:hover .message-actions-trigger,.sa-message:focus-within .message-actions-trigger,.message-actions-trigger[data-state="open"] { opacity:1; pointer-events:auto; }
 .product-message>header:has(>.message-actions-trigger) { position:relative; padding-right:32px; }

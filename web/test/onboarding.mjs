@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "vite";
+import { checkPanelMotion } from "./panel-motion.mjs";
 import { browserOptions } from "./browser-options.mjs";
 
 const server = await createServer({
@@ -116,7 +117,7 @@ async function checkConversationFiles() {
   const initialWrites = requests.length;
   const dialog = page.getByRole("dialog", { name: "文件与产物", exact: true });
   const reload = dialog.getByRole("button", { name: "重新读取" });
-  await button("文件与产物").click();
+  await checkPanelMotion(button("文件与产物"), true);
   await expect(dialog.getByText(unstarted)).toBeVisible();
   await expect(dialog).not.toContainText(/undefined|代码差异/);
   await expect(dialog.locator('[title*="undefined"]')).toHaveCount(0);
@@ -150,9 +151,16 @@ async function checkConversationFiles() {
   await expect(dialog).not.toContainText(/undefined|代码差异/);
   assert.deepEqual(await reload.boundingBox(), initial);
   if (narrow) await page.mouse.click(2, 300);
-  else await button("关闭文件面板").click();
+  else await checkPanelMotion(button("关闭文件面板"), false);
   await expect(dialog).toHaveCount(0);
   await expect(button("文件与产物")).toBeFocused();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button("文件与产物").click();
+  await expect(dialog).toBeVisible();
+  assert.equal(await dialog.evaluate(el => el.getAnimations().length), 0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   assert.equal(requests.length, initialWrites);
 }
 const contrast = async (selector, pseudo = null) => {

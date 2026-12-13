@@ -23,7 +23,7 @@
 .relay-workbench .product-form { border-radius:8px; }
 .relay-workbench .conversation-workspace .product-send { border-radius:50%; }
 .conversation-workspace .product-message footer > button,.conversation-workspace .product-ai > button { border:0; background:transparent; color:var(--muted); }
-.conversation-workspace .product-message footer,.conversation-workspace .product-ai > button { opacity:0; transition:opacity 120ms ease; }
+.conversation-workspace .product-message footer,.conversation-workspace .product-ai > button { opacity:0; transition:opacity var(--motion-control) var(--motion-ease); }
 .conversation-workspace .product-message[data-pending-footer="true"] footer,.conversation-workspace .product-message:hover footer,.conversation-workspace .product-message:focus-within footer,.conversation-workspace .product-ai:hover > button,.conversation-workspace .product-ai:focus-within > button { opacity:1; }
 @media(max-width:900px) {
  .relay-workbench .compact-navigation { display:flex; height:42px; min-height:42px; padding:0 12px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); font-size:12px; background:var(--canvas); }

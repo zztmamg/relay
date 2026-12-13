@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { createServer } from "vite";
+import { checkPanelMotion } from "./panel-motion.mjs";
 import { browserOptions } from "./browser-options.mjs";
 
 const server = await createServer({
@@ -145,7 +146,7 @@ try {
   const details = page.getByRole("region", { name: "任务资料" });
   await expect(details).toBeVisible();
   const files = page.getByRole("dialog", { name: "任务文件与产物" });
-  await button("文件与差异").click();
+  await checkPanelMotion(button("文件与差异"), true);
   await expect(details).toBeHidden();
   await expect(files.getByRole("separator")).toBeVisible();
   await button("代码差异").click();

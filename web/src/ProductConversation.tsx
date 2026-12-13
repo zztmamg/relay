@@ -1,5 +1,5 @@
 import { FullReply } from './FullReply';
-import { SuperagentFiles } from './SuperagentFiles';
+import { SuperagentFiles, useFilePanel } from './SuperagentFiles';
 import { usePendingInputs, performQueueAction, EditPendingDialog, type PendingInput } from './SessionQueue';
 import { SessionImages, Attachments, PendingAttachments, uploadFiles, type Attachment } from './Attachments';
 import { ToolActivity, TeamPanel, toolArgs } from './AgentActivity';
@@ -240,7 +240,7 @@ export function ProductConversation({
     if (next.has(key)) next.delete(key); else if (next.size < 100) next.add(key);
     return next;
   });
-  const [filesOpen, setFilesOpen] = useState(false);
+  const filePanel = useFilePanel();
   const filesId = useId();
   const [forkBusy,setForkBusy]=useState(false);
   const forkAt=async(seq:number,redo=false)=>{
@@ -790,7 +790,14 @@ export function ProductConversation({
     const locate=()=>{let target:{conversationId:string;sequence:number}|undefined;try{target=JSON.parse(sessionStorage.getItem('relay:history-target')||'null')}catch{return}
       if(target?.conversationId!==conversation.id)return;
       const row=document.getElementById(`session-event-${target.sequence}`);
-      if(row){followingLatest.current=false;row.scrollIntoView({block:'center'});row.animate([{backgroundColor:'#dce8ce'},{backgroundColor:'transparent'}],{duration:2400});sessionStorage.removeItem('relay:history-target')}
+      if (row) {
+        followingLatest.current = false;
+        row.scrollIntoView({ block: "center" });
+        row.classList.add("history-target");
+        void Promise.allSettled(row.getAnimations().map(animation => animation.finished))
+          .then(() => row.classList.remove("history-target"));
+        sessionStorage.removeItem("relay:history-target");
+      }
     };locate();window.addEventListener('relay-history-target',locate);return()=>window.removeEventListener('relay-history-target',locate);
   },[conversation.id,session.data?.events.length]);
   useLayoutEffect(() => {
@@ -837,7 +844,7 @@ export function ProductConversation({
         )}
         </div>}
         <div className="conversation-heading-actions">
-        {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" aria-expanded={filesOpen} aria-controls={filesOpen ? filesId : undefined} onClick={() => setFilesOpen(open => !open)}><FolderOpen size={16}/><span>文件与产物</span></Button>}
+        {personal&&session.data&&<Button variant="ghost" className="conversation-files" aria-label="文件与产物" aria-expanded={filePanel.open} aria-controls={filePanel.mounted ? filesId : undefined} onClick={filePanel.toggle}><FolderOpen size={16}/><span>文件与产物</span></Button>}
         {!group && !projectAssistant && session.data && <TeamPanel session={session.data} onChild={id=>setTeamChild(id)}/>}
         {projectAssistant && tab === "process" && <Button variant="ghost" onClick={() => setTab("discussion")}>返回对话</Button>}
         {group && conversation.projectId && <GroupAccessRequests projectId={conversation.projectId} />}
@@ -1594,7 +1601,7 @@ export function ProductConversation({
         </SettingsDialog>
       )}
     </section>
-    {filesOpen && <SuperagentFiles id={filesId} endpoint={`${base}/session/files`} onClose={() => setFilesOpen(false)} />}
+    {filePanel.mounted && <SuperagentFiles id={filesId} endpoint={`${base}/session/files`} panelState={filePanel} />}
     </>
   );
 }
