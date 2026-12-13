@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,12 +16,55 @@ import (
 	"relay/internal/localconfig"
 )
 
-const (
-	oldReply = `{"kind":"info","info":{"knowledge_protocol":1,"os":"linux","arch":"amd64","status":"online"}}` + "\n"
-	newReply = `{"kind":"info","info":{"wiki_protocol":1,"os":"linux","arch":"amd64","status":"online"}}` + "\n"
+var (
+	// Both generations speak Wiki v1. Only the newer one reports its own release.
+	oldReply = `{"kind":"info","info":{"wiki_protocol":1,"os":"linux","arch":"amd64","status":"online"}}` + "\n"
+	newReply = versionReply(ComponentVersion)
 	// A "program" that answers like a current node component.
 	newScript = "#!/bin/sh\nread request\ncat <<'X'\n" + newReply + "X\n"
 )
+
+func versionReply(version int) string {
+	return fmt.Sprintf(`{"kind":"info","info":{"wiki_protocol":1,"component_version":%d,"os":"linux","arch":"amd64","status":"online"}}`, version) + "\n"
+}
+
+func TestInspectUsesComponentVersionIndependentlyOfWiki(t *testing.T) {
+	client, node, _, _ := fakeNode(t)
+	for _, tc := range []struct {
+		name, reply string
+		version     int
+		outdated    bool
+	}{
+		{"old Linux", oldReply, 0, true},
+		{"old Mac", strings.Replace(oldReply, "linux", "darwin", 1), 0, true},
+		{"missing Wiki", strings.Replace(newReply, `"wiki_protocol":1,`, "", 1), ComponentVersion, false},
+		{"other Wiki", strings.Replace(newReply, `"wiki_protocol":1`, `"wiki_protocol":99`, 1), ComponentVersion, false},
+		{"older", versionReply(ComponentVersion - 1), ComponentVersion - 1, true},
+		{"current", newReply, ComponentVersion, false},
+		{"newer", versionReply(ComponentVersion + 1), ComponentVersion + 1, false},
+		{"ignores node decision", strings.Replace(oldReply, `"info":{`, `"info":{"component_outdated":false,"available_component_version":99,`, 1), 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installed(t, node, tc.reply)
+			info := client.Inspect(context.Background())
+			if info.Status != "online" || info.ComponentVersion != tc.version || info.AvailableComponentVersion != ComponentVersion || info.ComponentOutdated != tc.outdated {
+				t.Fatalf("unexpected version decision: %+v", info)
+			}
+		})
+	}
+}
+
+func TestUpdateComponentDoesNotReinstallOrDowngrade(t *testing.T) {
+	client, node, artifacts, site := fakeNode(t)
+	for _, version := range []int{ComponentVersion, ComponentVersion + 1} {
+		installed(t, node, versionReply(version))
+		info, err := client.UpdateComponent(context.Background(), artifacts, site.URL)
+		if info.ComponentOutdated || info.ComponentVersion != version || (version == ComponentVersion && err != nil) ||
+			(version > ComponentVersion && (err == nil || !strings.Contains(err.Error(), "保留当前版本"))) {
+			t.Fatal(info, err)
+		}
+	}
+}
 
 // fakeNode is a node directory on this machine reached through a fake ssh
 // that runs the remote command in a local shell. Asked to answer ("rpc"), it
@@ -36,7 +80,18 @@ func fakeNode(t *testing.T) (client Client, node, artifacts string, site *httpte
 			t.Fatal(err)
 		}
 	}
-	ssh := "#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\n*' rpc') read request; p=" + node + "/relay-node-bin; if head -c 2 \"$p\" | grep -q '#!'; then printf '%s\\n' \"$request\" | sh \"$p\"; else cat \"$p\"; fi ;;\n*) exec sh -c \"$last\" ;;\nesac\n"
+	ssh := `#!/bin/sh
+for last; do :; done
+case "$last" in
+  *' rpc')
+    read request
+    p=` + quote(filepath.Join(node, "relay-node-bin")) + `
+    if [ "$(head -c 1 "$p")" = '{' ]; then cat "$p"
+    else printf '%s\n' "$request" | "$p" rpc
+    fi ;;
+  *) exec sh -c "$last" ;;
+esac
+`
 	if err := os.WriteFile(filepath.Join(dir, "bin", "ssh"), []byte(ssh), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +156,9 @@ func TestUpdateComponentReplacesAnOutdatedProgram(t *testing.T) {
 // and lost a real node that way).
 func TestUpdateComponentKeepsTheWorkingProgramWhenTheNewOneFails(t *testing.T) {
 	for name, program := range map[string]string{
-		"does not answer":          "#!/bin/sh\nexit 1\n",
-		"answers without the Wiki": "#!/bin/sh\ncat <<'X'\n" + oldReply + "X\n",
+		"does not answer":       "#!/bin/sh\nexit 1\n",
+		"legacy with same Wiki": "#!/bin/sh\ncat <<'X'\n" + oldReply + "X\n",
+		"version prefix":        "#!/bin/sh\ncat <<'X'\n" + versionReply(ComponentVersion*10) + "X\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, node, artifacts, site := fakeNode(t)
@@ -119,6 +175,27 @@ func TestUpdateComponentKeepsTheWorkingProgramWhenTheNewOneFails(t *testing.T) {
 				t.Fatal("the staged file was left behind")
 			}
 		})
+	}
+}
+
+func TestUpdateComponentRestoresPreviousOnUnexpectedInstalledVersion(t *testing.T) {
+	client, node, artifacts, site := fakeNode(t)
+	installed(t, node, oldReply)
+	// The candidate identifies itself correctly at staging, but the installed
+	// entrypoint returns a different version. Even a higher version fails.
+	release(t, artifacts, `#!/bin/sh
+read request
+case "$0" in
+  *.new) printf '%s\n' `+quote(newReply)+` ;;
+  *) printf '%s\n' `+quote(versionReply(ComponentVersion+1))+` ;;
+esac
+`)
+	info, err := client.UpdateComponent(context.Background(), artifacts, site.URL)
+	if err == nil || !strings.Contains(err.Error(), "已恢复") || !info.ComponentOutdated {
+		t.Fatal("unexpected version did not trigger recovery", info, err)
+	}
+	if current, err := os.ReadFile(filepath.Join(node, "relay-node-bin")); err != nil || string(current) != oldReply {
+		t.Fatal("previous component was not restored", err)
 	}
 }
 
@@ -160,7 +237,7 @@ func TestUpdateComponentReportsADownloadFailure(t *testing.T) {
 
 func TestUpdateComponentLeavesAnUnreachableNodeAlone(t *testing.T) {
 	client, _, artifacts, site := fakeNode(t)
-	if _, err := client.UpdateComponent(context.Background(), artifacts, site.URL); err == nil {
+	if info, err := client.UpdateComponent(context.Background(), artifacts, site.URL); err == nil || info.ComponentOutdated {
 		t.Fatal("updated a node that does not answer")
 	}
 }

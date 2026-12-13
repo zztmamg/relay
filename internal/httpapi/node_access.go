@@ -82,7 +82,9 @@ func sharedNodeInfo(info execnode.Info, name string, manage bool) execnode.Info 
 	if manage {
 		return info
 	}
-	return execnode.Info{ID: info.ID, Name: name, Status: info.Status, ObservedAt: info.ObservedAt, ComponentOutdated: info.ComponentOutdated}
+	return execnode.Info{ID: info.ID, Name: name, Status: info.Status, ObservedAt: info.ObservedAt,
+		ComponentVersion: info.ComponentVersion, AvailableComponentVersion: info.AvailableComponentVersion,
+		ComponentOutdated: info.ComponentOutdated}
 }
 
 func (s *Server) connectionView(ctx context.Context, actor model.Actor) map[string]any {

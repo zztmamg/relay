@@ -28,6 +28,8 @@ type NodeInfo = {
   os: string;
   arch: string;
   status: string;
+  component_version?: number;
+  available_component_version?: number;
   component_outdated?: boolean;
   error?: string;
   user: string;
@@ -49,6 +51,13 @@ type NodeProject = { id: string; node_id?: string; name: string; path: string };
 
 function nodeDisplayName(node: NodeInfo): string {
   return node.name || node.hostname || (node.id === "local" ? LOCAL_NODE_NAME_PLACEHOLDER : node.id);
+}
+
+function componentLabel(node: NodeInfo): string {
+  if (node.status !== "online") return "待确认";
+  const installed = node.component_version ? `v${node.component_version}` : "旧版（未上报）";
+  return node.component_outdated && node.available_component_version
+    ? `${installed} → v${node.available_component_version}` : installed;
 }
 
 function pendingNode(id: string, name: string): NodeInfo {
@@ -365,10 +374,12 @@ export function NodesPage({
     }
   };
   const updateComponent = async (node: NodeInfo) => {
+    setUpdatingNode(node.id);
     setErrors((previous) => { const next = { ...previous }; delete next[`update:${node.id}`]; return next; });
     try {
       await request("/api/connections/node/update", { method: "POST", body: JSON.stringify({ id: node.id }) });
     } catch (error) {
+      setUpdatingNode("");
       setErrors((previous) => ({ ...previous, [`update:${node.id}`]: `${nodeDisplayName(node)}：${error instanceof Error ? error.message : "更新失败"}` }));
       return;
     }
@@ -377,14 +388,16 @@ export function NodesPage({
   const resumed = useRef(new Set<string>());
   useEffect(() => {
     for (const node of nodes) {
-      if (node.id === "local" || !node.component_outdated || resumed.current.has(node.id)) continue;
+      if (node.id === "local" || node.status !== "online" || !node.component_outdated || resumed.current.has(node.id)) continue;
+      const config = configs.find(item => item.id === node.id);
+      if (!(config?.can_manage ?? (owner || config?.owner_id === actorId))) continue;
       resumed.current.add(node.id);
       void request<{ update: UpdateJob; found: boolean }>(`/api/connections/node/update?id=${encodeURIComponent(node.id)}`)
         .then(({ update, found }) => { if (found && update.state === "running") void followUpdate(node); })
         .catch(() => {});
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodes]);
+  }, [nodes, configs, owner, actorId]);
   const saveName = async (id: string, name: string) => {
     const result = await request<{ node?: NodeConfig }>("/api/connections/node/name", { method: "POST", body: JSON.stringify({ id, name }) });
     renamed.current[id] = name;
@@ -427,6 +440,7 @@ export function NodesPage({
         label="节点反馈"
         side="bottom"
         items={[
+          ...Object.entries(updateStep).map(([id, message]) => ({ id: `progress:${id}`, message, loading: true })),
           ...Object.entries(errors).filter(([id]) => id !== "save" || !form).map(([id, message]) => ({ id, message, tone: "error" as const })),
           ...nodes
             .filter((n) => n.error)
@@ -458,6 +472,10 @@ export function NodesPage({
           const needsRuntime = !prepared && (!setupState || setupState === "ready");
           const manual = needsRuntime && !!config && !setupState;
           const ready = n.status === "online" && prepared;
+          const outdated = n.id !== "local" && n.status === "online" && n.component_outdated;
+          const status = needsRuntime ? manual ? "仅登记 SSH" : "运行环境不可用"
+            : !prepared ? setupState === "failed" ? "接入未完成" : "准备中"
+            : ready ? "在线" : n.status === "checking" ? "检查中" : n.status === "offline" ? "未连接" : "待确认";
           const sshHost = config?.ssh_host;
           const hostDescription = n.id === "local" ? "控制主机" : sshHost || "远程主机";
           return (
@@ -475,7 +493,7 @@ export function NodesPage({
                   </span>
                 </span>
                 <span className="node-row-status" data-status={!prepared ? setupState === "failed" ? "unknown" : "checking" : n.status}>
-                  <i aria-hidden="true" />{needsRuntime ? manual ? "仅登记 SSH" : "运行环境不可用" : !prepared ? setupState === "failed" ? "接入未完成" : "准备中" : ready ? n.component_outdated ? "在线 · 组件需更新" : "在线" : n.status === "checking" ? "检查中" : n.status === "offline" ? "未连接" : "待确认"}
+                  <i aria-hidden="true" /><span><span>{status}</span>{outdated && <strong className="node-update-hint">组件需更新</strong>}</span>
                 </span>
                 <span className="node-row-system">
                   <span>{n.os ? `${n.os} / ${n.arch}` : "系统未知"}</span>
@@ -501,6 +519,7 @@ export function NodesPage({
                       <div><dt>执行账号</dt><dd>{n.user || "未知"}</dd></div>
                       <div><dt>CPU</dt><dd>{n.cpus ? `${n.cpus} 核` : "未知"}</dd></div>
                       <div><dt>Git</dt><dd>{n.status === "online" ? (n.git ? "已安装" : "未安装") : "未知"}</dd></div>
+                      {n.id !== "local" && <div><dt>节点组件</dt><dd aria-live="polite">{componentLabel(n)}</dd></div>}
                     </dl>
                   </section>
                   <section className="node-detail-section">
@@ -534,7 +553,9 @@ export function NodesPage({
                   {canManage && n.id !== "local" && <>
                     {manual && <Button className="text-button" onClick={() => void beginJoin()}>生成新接入命令</Button>}
                     {setupState && setupState !== "ready" && <Button className="text-button" onClick={() => void beginJoin(n.id)}>继续接入</Button>}
-                    {ready && n.component_outdated && <Button className="text-button" disabled={updatingNode !== ""} title="这个节点上的 Relay 程序比服务端旧，部分功能（如 Wiki）不可用" onClick={() => void updateComponent(n)}>{updatingNode === n.id ? `${updateStep[n.id] || "正在更新"}…` : "更新节点组件"}</Button>}
+                    {(!setupState || setupState === "ready") && <span className="node-update-action">
+                      {outdated && <Button className="text-button" disabled={updatingNode !== ""} title={`更新 Relay 节点组件 · ${componentLabel(n)}`} onClick={() => void updateComponent(n)}>{updatingNode === n.id ? "正在更新…" : "更新节点组件"}</Button>}
+                    </span>}
                     <Button className="text-button" onClick={() => { setEditingConnection(true); const config = configs.find((c) => c.id === n.id); setForm(config ? { ...config, name: config.name_customized ? config.name : "" } : null); }}>编辑连接</Button>
                     <Button variant="danger" onClick={() => { deleteOp.clear(); setDeletingNode(n); }}><Trash2 size={14} />删除节点</Button>
                   </>}

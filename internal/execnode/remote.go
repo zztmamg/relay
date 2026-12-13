@@ -51,26 +51,32 @@ type WorkspaceResult struct {
 	Terminated   bool                `json:"terminated,omitempty"`
 }
 
+// ComponentVersion is the release number of the relay-node program built
+// alongside the control plane. Increment it for node changes only. Zero
+// denotes a legacy binary which did not report a version.
+const ComponentVersion = 1
+
 type Info struct {
-	WikiProtocol int `json:"wiki_protocol"`
-	// ComponentOutdated is set by the control host, not the node: the node
-	// answers, but its Relay component is older than this control host needs.
-	ComponentOutdated bool                               `json:"component_outdated"`
-	WriteScopes       bool                               `json:"write_scopes"`
-	ID                string                             `json:"id"`
-	Name              string                             `json:"name"`
-	Hostname          string                             `json:"hostname"`
-	OS                string                             `json:"os"`
-	Arch              string                             `json:"arch"`
-	Status            string                             `json:"status"`
-	Error             string                             `json:"error,omitempty"`
-	User              string                             `json:"user"`
-	Pi                native.Health                      `json:"pi"`
-	Runtimes          map[string]native.CapabilityReport `json:"runtimes,omitempty"`
-	Sandbox           bool                               `json:"sandbox"`
-	Git               bool                               `json:"git"`
-	CPUs              int                                `json:"cpus"`
-	ObservedAt        time.Time                          `json:"observed_at"`
+	WikiProtocol     int `json:"wiki_protocol"`
+	ComponentVersion int `json:"component_version"`
+	// The control host owns the offered version and the upgrade decision.
+	AvailableComponentVersion int                                `json:"available_component_version,omitempty"`
+	ComponentOutdated         bool                               `json:"component_outdated"`
+	WriteScopes               bool                               `json:"write_scopes"`
+	ID                        string                             `json:"id"`
+	Name                      string                             `json:"name"`
+	Hostname                  string                             `json:"hostname"`
+	OS                        string                             `json:"os"`
+	Arch                      string                             `json:"arch"`
+	Status                    string                             `json:"status"`
+	Error                     string                             `json:"error,omitempty"`
+	User                      string                             `json:"user"`
+	Pi                        native.Health                      `json:"pi"`
+	Runtimes                  map[string]native.CapabilityReport `json:"runtimes,omitempty"`
+	Sandbox                   bool                               `json:"sandbox"`
+	Git                       bool                               `json:"git"`
+	CPUs                      int                                `json:"cpus"`
+	ObservedAt                time.Time                          `json:"observed_at"`
 }
 
 type Packet struct {
@@ -183,7 +189,8 @@ func (c Client) Inspect(ctx context.Context) Info {
 	node := c.Node
 	node.Hostname = i.Hostname
 	i.ID, i.Name = node.ID, node.DisplayName()
-	i.ComponentOutdated = i.WikiProtocol != wikifs.Protocol
+	i.AvailableComponentVersion = ComponentVersion
+	i.ComponentOutdated = i.Status == "online" && i.ComponentVersion < ComponentVersion
 	return i
 }
 

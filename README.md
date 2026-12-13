@@ -84,6 +84,8 @@ RELAY_DSH_INTEGRATION=1 go test -count=1 ./internal/httpapi -run 'TestSuperagent
 
 ## 部署与私有配置
 
+发布包含节点程序行为变化的版本时，在 [remote.go](internal/execnode/remote.go) 递增 `ComponentVersion`。部署后，节点所有者或平台管理员可在“节点与主机”展开详情，按提示更新。只修改网页或控制服务时保持组件版本不变。详见[节点更新规则](docs/spec/nodes-sync.md#节点组件版本与更新)。
+
 `scripts/deploy-production.sh` 用于升级已经安装了控制服务、运行时和节点程序的环境。通过 `RELAY_DEPLOY_HOST` 指定 SSH 目标，按需使用 `RELAY_DEPLOY_SSH` 指定 SSH 客户端。也可仅在当前克隆中运行 `git config --local relay.deployHost <SSH别名>` 和 `git config --local relay.deploySSH <客户端路径>`。环境变量优先。未指定目标时，脚本会在构建前退出。
 
 线上浏览器检查需要 `RELAY_VERIFY_URL` 和 `RELAY_VERIFY_TOKEN`。旧版切换检查还需指定 `RELAY_VERIFY_PROOF` 指向本地 JSON。模型检查需显式提供 `RELAY_LIVE_PLATFORM_SOCKET`、`RELAY_LIVE_ROUTER` 和 `RELAY_LIVE_WORKER`。请勿提交真实凭据、会话、数据库、备份或检查产物。

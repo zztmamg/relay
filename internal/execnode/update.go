@@ -26,8 +26,7 @@ import (
 //     here from the file this control host serves;
 //  2. on macOS it is signed ad hoc, because the system kills an unsigned
 //     program at its first launch;
-//  3. it is started once and must answer an "info" request with the protocol
-//     this control host needs;
+//  3. it must answer "info" with this release's exact component version;
 //  4. only then is it renamed into place, the old one kept beside it as
 //     relay-node-bin.previous.
 //
@@ -45,6 +44,12 @@ func (c Client) UpdateComponent(ctx context.Context, artifacts, origin string, p
 	before := c.Inspect(ctx)
 	if before.Status != "online" {
 		return before, fmt.Errorf("%w: 节点暂时连接不上，没有更新", ErrNodeUnavailable)
+	}
+	if before.ComponentVersion == ComponentVersion {
+		return before, nil
+	}
+	if before.ComponentVersion > ComponentVersion {
+		return before, errors.New("节点组件比服务端提供的版本更新，已保留当前版本")
 	}
 	if !strings.HasSuffix(c.Node.Binary, "/relay-node") {
 		return before, errors.New("这个节点的 Relay 程序不在标准位置，无法自动更新")
@@ -71,6 +76,8 @@ func (c Client) UpdateComponent(ctx context.Context, artifacts, origin string, p
 
 	target := c.Node.Binary + "-bin"
 	staged, previous := target+".new", target+".previous"
+	// Match the complete JSON integer, so e.g. v10 cannot stand in for v1.
+	versionPattern := fmt.Sprintf(`"component_version"[[:space:]]*:[[:space:]]*%d[[:space:]]*[,}]`, ComponentVersion)
 	step("节点正在下载并检查新程序")
 	// One command on the node: download, check, sign, try, swap. It prints
 	// OK only when every step passed; the old program is untouched otherwise.
@@ -81,7 +88,8 @@ func (c Client) UpdateComponent(ctx context.Context, artifacts, origin string, p
 		"if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum \"$f\" | cut -d' ' -f1); else got=$(shasum -a 256 \"$f\" | cut -d' ' -f1); fi; " +
 		"[ \"$got\" = " + quote(want) + " ] || { echo SIZE_MISMATCH; exit 3; }; " +
 		"if [ \"$(uname -s)\" = Darwin ]; then codesign --force --sign - \"$f\" >/dev/null 2>&1 || { echo SIGN_FAILED; exit 4; }; fi; " +
-		"printf '%s\\n' '{\"kind\":\"info\"}' | \"$f\" rpc | grep -q '\"wiki_protocol\":1' || { echo NOT_ANSWERING; exit 5; }; " +
+		"reply=$(printf '%s\\n' '{\"kind\":\"info\"}' | \"$f\" rpc) || { echo NOT_ANSWERING; exit 5; }; " +
+		"printf '%s\\n' \"$reply\" | grep -Eq " + quote(versionPattern) + " || { echo VERSION_MISMATCH; exit 6; }; " +
 		"if [ -e \"$t\" ]; then cp -p \"$t\" \"$p\"; fi; mv -f \"$f\" \"$t\"; trap - EXIT; echo OK"
 	out, err := c.command(ctx, script).Output()
 	if err != nil || !strings.Contains(string(out), "OK") {
@@ -95,6 +103,8 @@ func (c Client) UpdateComponent(ctx context.Context, artifacts, origin string, p
 			reason = "新程序在这台 Mac 上无法签名"
 		case strings.Contains(string(out), "NOT_ANSWERING"):
 			reason = "新程序在节点上启动后没有正常应答"
+		case strings.Contains(string(out), "VERSION_MISMATCH"):
+			reason = "新程序未返回预期的 Relay 节点组件版本"
 		case ctx.Err() != nil:
 			reason = "更新超时"
 		}
@@ -102,11 +112,13 @@ func (c Client) UpdateComponent(ctx context.Context, artifacts, origin string, p
 	}
 	step("正在确认")
 	after := c.Inspect(ctx)
-	if after.Status == "online" && !after.ComponentOutdated {
+	if after.Status == "online" && after.ComponentVersion == ComponentVersion {
 		return after, nil
 	}
 	// It passed its check on the node a moment ago, so this is not expected;
 	// restore the old one without relying on the new one answering.
-	_ = c.command(ctx, "set -e; test -s "+quote(previous)+"; mv -f "+quote(previous)+" "+quote(target)).Run()
-	return c.Inspect(ctx), errors.New("新程序替换后没有正常应答，已恢复原来的程序")
+	if err := c.command(ctx, "set -e; test -s "+quote(previous)+"; mv -f "+quote(previous)+" "+quote(target)).Run(); err != nil {
+		return after, errors.New("更新后未确认组件版本，自动恢复未成功，请检查节点")
+	}
+	return c.Inspect(ctx), errors.New("更新后未确认组件版本，已恢复原来的程序")
 }

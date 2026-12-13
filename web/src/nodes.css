@@ -22,6 +22,7 @@
 .node-row-status i { width:7px; height:7px; flex:none; border-radius:50%; background:var(--muted); }
 .node-row-status[data-status="online"] { color:#22694f; }
 .node-row-status[data-status="online"] i { background:var(--green); }
+.node-update-hint { display:block; white-space:nowrap; font-size:11px; font-weight:600; color:var(--violet-dark); }
 .node-row-status[data-status="offline"] i { background:var(--red); }
 .node-row-system,.node-row-counts { display:grid; gap:5px; min-width:0; color:var(--muted-strong); font-size:12px; }
 .node-row-counts span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -48,14 +49,15 @@
 .node-row-details .product-node-shares h3 { margin:0 0 6px; font-size:12px; font-weight:600; }
 .node-row-footer { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line-soft); color:var(--muted); font-size:11px; }
 .node-row-footer .text-button { font-size:12px; }
+.node-update-action { display:grid; place-items:center; width:104px; min-height:36px; }
 @media(max-width:1100px) {
- .node-list-head,.node-row-summary { grid-template-columns:minmax(0,1.7fr) minmax(58px,.7fr) minmax(0,1fr) minmax(0,1fr) 50px; gap:10px; }
+ .node-list-head,.node-row-summary { grid-template-columns:minmax(0,1.7fr) minmax(72px,.7fr) minmax(0,1fr) minmax(0,1fr) 50px; gap:10px; }
 }
 @media(max-width:700px) {
  .node-list-head { display:none; }
  .node-row-summary { height:94px; padding:10px 8px; grid-template-columns:minmax(0,1fr) auto 48px; grid-template-rows:1fr 20px; grid-template-areas:"identity status expand" "counts counts counts"; gap:2px 8px; }
  .node-row-identity { grid-area:identity; }
- .node-row-status { grid-area:status; font-size:11px; }
+ .node-row-status { grid-area:status; width:80px; font-size:11px; }
  .node-row-system { display:none; }
  .node-row-counts { grid-area:counts; display:flex; gap:16px; padding-left:43px; font-size:11px; }
  .node-row-expand { grid-area:expand; }

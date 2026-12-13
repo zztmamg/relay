@@ -29,6 +29,8 @@ const group = { id: "group", title: "项目群", projectId: project.id, context:
 const saved = { id: "saved", sessionId: "saved-session", title: "历史会话", workspaceId: "w", context: { nodeId: "shared", projectId: "p" }, kind: "chat", version: 1 };
 const unstarted = "会话还没开始。发送第一条消息后，再来查看文件与产物。";
 let fileState = "unstarted";
+const upgraded = new Set();
+const updateQueries = [];
 const previous = { id: "one", text: "已保存的内容", actorId: owner.id, sequence: 1, createdAt: "2026-12-01T12:00:00Z", deliveryState: "saved", effect: "discussion_only" };
 let actor = member, projects = [project, restricted], needsApproval = false;
 await page.addInitScript(() => {
@@ -41,6 +43,19 @@ await page.route("**/api/**", async route => {
   const req = route.request(), url = new URL(req.url()), path = url.pathname;
   if (req.method() !== "GET") requests.push({ path, body: req.postDataJSON() });
   const reply = json => route.fulfill({ json });
+  if (path === "/api/connections/node/update") {
+    if (req.method() === "POST") upgraded.add(req.postDataJSON().id);
+    else updateQueries.push(url.searchParams.get("id"));
+    const done = upgraded.has(url.searchParams.get("id"));
+    return reply({ found: done, update: { state: done ? "done" : "running" } });
+  }
+  if (path === "/api/nodes") {
+    const id = url.searchParams.get("node");
+    const outdated = id !== "local" && !upgraded.has(id);
+    const name = config.nodes.find(node => node.id === id)?.name || id;
+    return reply({ nodes: [{ id, name, status: "online", git: true, wiki_protocol: 1,
+      component_version: outdated ? 0 : 1, available_component_version: 1, component_outdated: outdated }] });
+  }
   const fixtures = {
     "/api/state": { revision: 1, actor, projects, health: { im: {} }, settings: {} },
     "/api/accounts": { accounts: [owner, member] }, "/api/accounts/invites": { invites: [] },
@@ -60,7 +75,6 @@ await page.route("**/api/**", async route => {
     "/api/projects/p/assistant": { ...group, id: "router", title: "项目助手", kind: "project_assistant" },
     "/api/conversations/router/session": { sessionId: "router-session", events: [], facts: [], nextAfter: 0, hasMore: false },
     "/api/superagent/models": { catalog: { groups: [] } },
-    "/api/nodes": { nodes: [{ id: url.searchParams.get("node"), status: "online", git: true }] },
     "/api/nodes/enroll": { id: "new", state: "pending", code: "example" },
     "/api/nodes/enroll/new": { id: "new", state: "pending" },
   };
@@ -229,6 +243,22 @@ try {
   await expect(modal.getByRole("button", { name: "创建项目" })).toBeEnabled();
   await checkWidth();
   await open("view=nodes");
+  await expect(page.getByText("组件需更新", { exact: true })).toHaveCount(2);
+  assert.equal(upgraded.size, 0, "opening the page must not trigger an upgrade");
+  const row = page.locator(".node-row").filter({ has: page.getByLabel(shared.name+" 的名称") });
+  await row.locator("summary").click();
+  await expect(row.getByText("旧版（未上报） → v1")).toBeVisible();
+  await checkWidth();
+  const edit = row.getByRole("button", { name: "编辑连接" });
+  await edit.scrollIntoViewIfNeeded();
+  const editPos = await edit.boundingBox();
+  await row.getByRole("button", { name: "更新节点组件" }).click();
+  await expect(row.getByText("v1", { exact: true })).toBeVisible();
+  await expect(row.getByText("组件需更新")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "更新节点组件" })).toHaveCount(0);
+  assert.deepEqual(await edit.boundingBox(), editPos);
+  await expect(page.getByText("组件需更新", { exact: true })).toHaveCount(1);
+  assert.deepEqual([...upgraded], ["shared"]);
   await page.getByText("仅登记 SSH", { exact: true }).click();
   await button("生成新接入命令").click();
   await expect(page.getByLabel("节点安装命令")).toHaveValue(/example/);
@@ -238,6 +268,14 @@ try {
   actor = member;
   projects = [project];
   await resize(1280);
+  config.nodes = [shared];
+  upgraded.clear();
+  updateQueries.length = 0;
+  await open("view=nodes");
+  await page.getByText("组件需更新", { exact: true }).click();
+  await expect(page.getByText("旧版（未上报） → v1")).toBeVisible();
+  await expect(button("更新节点组件")).toHaveCount(0);
+  assert.deepEqual(updateQueries, [], "ordinary members have no node management rights");
   await open("project=p&section=assistant");
   await expect(page.locator(".conversation-shared-note")).toBeVisible();
   await contrast(".conversation-shared-note");

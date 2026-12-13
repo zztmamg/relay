@@ -95,7 +95,7 @@ func TestNodeInspectionDoesNotWaitForAnotherNode(t *testing.T) {
 read request
 case "$*" in
   *slow-host*) printf 'slow\n' >> "$RELAY_TEST_NODE_TRACE"; exec /bin/sleep 30 ;;
-  *fast-host*) printf 'fast\n' >> "$RELAY_TEST_NODE_TRACE"; printf '%s\n' '{"kind":"info","info":{"status":"online","hostname":"fast","observed_at":"2026-11-09T00:00:00Z"}}' ;;
+  *fast-host*) printf 'fast\n' >> "$RELAY_TEST_NODE_TRACE"; printf '%s\n' '{"kind":"info","info":{"status":"online","wiki_protocol":1,"hostname":"fast","observed_at":"2026-11-09T00:00:00Z"}}' ;;
   *) exit 1 ;;
 esac
 `
@@ -171,6 +171,9 @@ esac
 	if len(nodes) != 1 || nodes[0].ID != "fast" || nodes[0].Status != "online" || time.Since(started) > 2*time.Second {
 		t.Fatalf("fast node waited for slow node: %+v after %v", nodes, time.Since(started))
 	}
+	if !nodes[0].ComponentOutdated || nodes[0].ComponentVersion != 0 || nodes[0].AvailableComponentVersion != execnode.ComponentVersion {
+		t.Fatalf("legacy node missing upgrade information: %+v", nodes[0])
+	}
 	cancel()
 	select {
 	case <-done:
@@ -182,5 +185,8 @@ esac
 	nodes = decode(call(legacyCtx, "/api/nodes"))
 	if len(nodes) != 3 || nodes[0].ID != "local" || nodes[1].ID != "slow" || nodes[2].ID != "fast" || nodes[2].Status != "online" {
 		t.Fatalf("legacy all-node response changed: %+v", nodes)
+	}
+	if nodes[0].ComponentOutdated || nodes[1].ComponentOutdated || !nodes[2].ComponentOutdated {
+		t.Fatal("only a responsive remote legacy node should prompt for an upgrade")
 	}
 }
